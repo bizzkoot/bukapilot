@@ -1,3 +1,4 @@
+import subprocess
 import time
 import threading
 
@@ -12,11 +13,20 @@ CAR_VOLTAGE_LOW_PASS_K = 0.011 # LPF gain for 45s tau (dt/tau / (dt/tau + 1))
 CAR_BATTERY_CAPACITY_uWh = 30e6
 CAR_CHARGING_RATE_W = 45
 
-VBATT_PAUSE_CHARGING = 11.8           # Lower limit on the LPF car battery voltage
-MAX_TIME_OFFROAD_S = 30*60
-MIN_ON_TIME_S = 3600
-DELAY_SHUTDOWN_TIME_S = 300 # Wait at least DELAY_SHUTDOWN_TIME_S seconds after offroad_time to shutdown.
-VOLTAGE_SHUTDOWN_MIN_OFFROAD_TIME_S = 60*30
+VBATT_PAUSE_CHARGING = 12.2           # Lower limit on the LPF car battery voltage
+MAX_TIME_OFFROAD_S = 5*60
+MIN_ON_TIME_S = 5*60
+DELAY_SHUTDOWN_TIME_S = 120 # Wait at least DELAY_SHUTDOWN_TIME_S seconds after offroad_time to shutdown.
+VOLTAGE_SHUTDOWN_MIN_OFFROAD_TIME_S = 120
+MAX_UPLOAD_HOLD_OFFROAD_S = 15*60
+
+
+def has_active_ssh_session() -> bool:
+  """Return True if an interactive/active SSH session is open on the device."""
+  try:
+    return subprocess.run(["pgrep", "-f", "sshd:.*@"], capture_output=True, check=False).returncode == 0
+  except Exception:
+    return False
 
 class PowerMonitoring:
   def __init__(self):
@@ -105,7 +115,8 @@ class PowerMonitoring:
     return int(self.car_battery_capacity_uWh)
 
   # See if we need to shutdown
-  def should_shutdown(self, ignition: bool, in_car: bool, offroad_timestamp: float | None, started_seen: bool):
+  def should_shutdown(self, ignition: bool, in_car: bool, offroad_timestamp: float | None, started_seen: bool,
+                      upload_pending: bool = False):
     if offroad_timestamp is None:
       return False
 
@@ -119,6 +130,8 @@ class PowerMonitoring:
     should_shutdown |= (self.car_battery_capacity_uWh <= 0)
     should_shutdown &= not ignition
     should_shutdown &= (not self.params.get_bool("DisablePowerDown"))
+    should_shutdown &= not has_active_ssh_session()
+    should_shutdown &= not (upload_pending and offroad_time < MAX_UPLOAD_HOLD_OFFROAD_S)
     should_shutdown &= in_car
     should_shutdown &= offroad_time > DELAY_SHUTDOWN_TIME_S
     should_shutdown |= self.params.get_bool("ForcePowerDown")
