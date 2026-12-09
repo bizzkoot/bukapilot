@@ -94,6 +94,7 @@ If you fork `kommuai/bukapilot` on GitHub:
 
 * **SSH Access:** `ssh ka2` (`kommu@192.168.1.191`, hostname `kommu-1161057613bfdeb8`, `ed25519` key auth via `~/.ssh/config`)
   * **Passwordless `sudo`:** Enabled for `kommu` (restart service without rebooting via `ssh ka2 "sudo systemctl restart kommu"`).
+  * **Safe bench power-off:** When a physical KA2 bench/SSH task is completed (not after every intermediate step), offer to run `ssh ka2 "sudo poweroff"` so the user can unplug USB-C power safely without risking filesystem corruption.
   * **Network interfaces:** `wlan0` (`192.168.1.191/24`), `usb0` (`192.168.55.1/24` USB recovery gadget).
 * **Vehicle:** **Perodua Alza 2022-26** (`PERODUA_ALZA`, `dnga` platform — `opendbc_repo/opendbc/car/dnga/` & `opendbc_repo/opendbc/safety/modes/dnga.h`)
   * **Baseline toggles (`/data/params/d/`):** `OpenpilotEnabledToggle=1`, `ExperimentalMode=0`, `LongitudinalPersonality=0`, `DisengageOnAccelerator=0`, `IsLdwEnabled=1`.
