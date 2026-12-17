@@ -98,6 +98,7 @@ If you fork `kommuai/bukapilot` on GitHub:
   * **Network interfaces:** `wlan0` (`192.168.1.191/24`), `usb0` (`192.168.55.1/24` USB recovery gadget).
 * **Vehicle:** **Perodua Alza 2022-26** (`PERODUA_ALZA`, `dnga` platform — `opendbc_repo/opendbc/car/dnga/` & `opendbc_repo/opendbc/safety/modes/dnga.h`)
   * **Baseline toggles (`/data/params/d/`):** `OpenpilotEnabledToggle=1`, `ExperimentalMode=0`, `LongitudinalPersonality=0`, `DisengageOnAccelerator=0`, `IsLdwEnabled=1`.
+  * **Longitudinal `danger_override` note (`10.1.2` / `pre_release_2`):** `selfdrive/controls/lib/longitudinal_planner.py` sets `DANGER_DECEL_VEGO_V = [-0.0, -0.0]` (disabling the extra closing-speed braking floor; `10.1.1` used `[-1.0, -1.2]` with `DANGER_VREL_ON_MPS = 4.5`, `DANGER_VREL_OFF_MPS = 3.5`). If braking feels too late when approaching slower/stopped traffic on the vision-only Alza, restore `DANGER_DECEL_VEGO_V = [-1.0, -1.2]` (Python-only edit; restart `kommu` to apply).
 * **Hardware / Board:** `Firefly AIO-3588Q HDMI(Linux)` (RK3588, `aarch64`), `/KA2` marker present
 * **Kernel:** `Linux 5.10.198 #27 SMP` (`aarch64`)
 * **CPU & Memory:** `5` online cores (`nproc`), **3.6 GiB RAM**, **0B swap**
