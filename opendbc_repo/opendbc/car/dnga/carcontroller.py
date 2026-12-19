@@ -82,6 +82,13 @@ class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
     super().__init__(dbc_names, CP)
     self.params = CarControllerParams(CP)
+    try:
+      from openpilot.common.params import Params
+      raw_delta_up = Params().get("DngaSteerDeltaUp")
+      if raw_delta_up is not None:
+        self.params.STEER_DELTA_UP = int(np.clip(int(float(raw_delta_up)), 3, 5))
+    except Exception:
+      self.params.STEER_DELTA_UP = 3
     self.packer = CANPacker(DBC[CP.carFingerprint]["pt"])
 
     self.last_steer = 0

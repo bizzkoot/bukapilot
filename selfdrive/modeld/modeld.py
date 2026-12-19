@@ -84,6 +84,21 @@ def apply_parallel_output_shift(model_output: dict[str, np.ndarray], offset_m: f
     ll[2, :, 1] += delta
 
 
+def read_corner_lookahead(params: Params) -> float:
+  raw = params.get("CornerLookahead")
+  try:
+    val = float(raw or "0.0")
+    if val not in (0.0, 0.1, 0.2):
+      val = min((0.0, 0.1, 0.2), key=lambda x: abs(x - max(0.0, min(0.2, val))))
+  except (TypeError, ValueError):
+    cloudlog.warning("CornerLookahead invalid (%r), resetting to 0.0", raw)
+    val = 0.0
+
+  if (stored := "0.0" if val == 0.0 else f"{val:.2f}") != raw:
+    params.put("CornerLookahead", stored)
+  return val
+
+
 def read_drive_path_offset(params: Params) -> float:
   raw = params.get("DrivePathOffset")
   try:
@@ -666,6 +681,8 @@ def main(demo=False):
     CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
   cloudlog.info("modeld got CarParams: %s", CP.brand)
   drive_path_offset = read_drive_path_offset(params)
+  corner_lookahead = read_corner_lookahead(params)
+  cloudlog.info("modeld CornerLookahead: %.2f s", corner_lookahead)
   drive_path_pix_main, drive_path_pix_extra = tuple(
     drive_path_offset_pix(drive_path_offset, fl) for fl in (medmodel_fl, sbigmodel_fl))
   cloudlog.info("modeld DrivePathOffset: %.2f m (warp +%.3f/+%.3f px)",
@@ -774,7 +791,7 @@ def main(demo=False):
       posenet_send = messaging.new_message('cameraOdometry')
 
       apply_parallel_output_shift(model_output, drive_path_offset)
-      action = get_action_from_model(model_output, prev_action, lat_delay + DT_MDL, long_delay + DT_MDL, v_ego)
+      action = get_action_from_model(model_output, prev_action, lat_delay + corner_lookahead + DT_MDL, long_delay + DT_MDL, v_ego)
       _log_nav_steer_effect(
         desire,
         bool(sm['carControl'].latActive),

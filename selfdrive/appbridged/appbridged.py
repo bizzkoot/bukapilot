@@ -879,7 +879,7 @@ class AppBridge:
     string_keys = {
       'FeaturesPackage', 'CarName', 'UpdaterTargetBranch',
       'UpdaterState', 'UpdateFailedCount', 'LastUpdateTime',
-      'GithubUsername', 'GsmApn', 'DrivePathOffset'
+      'GithubUsername', 'GsmApn', 'DrivePathOffset', 'CornerLookahead', 'DngaSteerDeltaUp'
     }
 
     for key in bool_keys:
