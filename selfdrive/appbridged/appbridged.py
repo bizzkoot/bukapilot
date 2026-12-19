@@ -15,6 +15,7 @@ from openpilot.common.realtime import Ratekeeper
 from openpilot.common.constants import CV
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
 from openpilot.common.swaglog import cloudlog
+from openpilot.common.basedir import BASEDIR
 from openpilot.system.version import get_version, get_commit, terms_version, training_version
 from openpilot.common.params import Params
 from openpilot.selfdrive.nav.destination_store import (
@@ -239,6 +240,35 @@ def send_update_signal(action="check"):
 def change_branch_and_update(target_branch):
   params.put("UpdaterTargetBranch", target_branch)
   send_update_signal("check")
+
+UPDATER_ORIGIN_REPO: str | None = None
+
+def updater_origin_repo() -> str:
+  """owner/repo currently used by updated.py (it only ever fetches the origin remote)."""
+  global UPDATER_ORIGIN_REPO
+  if UPDATER_ORIGIN_REPO is None:
+    try:
+      url = subprocess.check_output(["git", "-C", BASEDIR, "config", "--get", "remote.origin.url"],
+                                    stderr=subprocess.DEVNULL, encoding="utf8").strip()
+      m = re.search(r'github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$', url)
+      UPDATER_ORIGIN_REPO = m.group(1) if m else url
+    except Exception:
+      UPDATER_ORIGIN_REPO = ""
+  return UPDATER_ORIGIN_REPO
+
+def set_updater_remote(repo: str) -> None:
+  """Point the updater's origin remote at another GitHub repo so the app's repo choice is real."""
+  global UPDATER_ORIGIN_REPO
+  if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
+    cloudlog.error(f"setUpdaterRemote: invalid repo {repo!r}")
+    return
+  url = f"https://github.com/{repo}.git"
+  try:
+    subprocess.check_output(["git", "-C", BASEDIR, "remote", "set-url", "origin", url], stderr=subprocess.STDOUT)
+    UPDATER_ORIGIN_REPO = repo
+    cloudlog.info(f"setUpdaterRemote: origin -> {url}")
+  except Exception as e:
+    cloudlog.error(f"setUpdaterRemote failed repo={repo}: {e}")
 
 def resample(data, target=None):
   """Resamples data by a fraction of its original length."""
@@ -856,6 +886,7 @@ class AppBridge:
       sett[key] = safe_get(key, True)
     for key in string_keys:
       sett[key] = safe_get(key, False)
+    sett['UpdaterOriginRepo'] = updater_origin_repo()
     try:
       self.ble.chunk_and_send(CHANNEL_SETTINGS, msgpack.packb(sett))
     except Exception as e:
@@ -2413,6 +2444,9 @@ class AppBridge:
         case 'changeTargetBranch':
           if targetBranch := settings.get('targetBranch'):
             threading.Thread(target=change_branch_and_update, args=(targetBranch,)).start()
+        case 'setUpdaterRemote':
+          if repo := settings.get('repo'):
+            set_updater_remote(repo)
         case 'update':
           match settings.get('action'):
             case 'check':
