@@ -771,12 +771,29 @@ class AppBridge:
       update_dict_from_sm(data, (car_state := sm["carState"]), ["vEgoCluster"])
       update_dict_from_sm(data, car_state.cruiseState, ["speedCluster"])
       data["vCruiseCluster"] = data.pop("speedCluster") * CV.MS_TO_KPH  # Device field is in m/s.
+      # Lightweight 2-way navigation cues (blinker intent, wheel speed for tunnel dead-reckoning).
+      data["bl"] = (1 if bool(car_state.leftBlinker) else 0) | (2 if bool(car_state.rightBlinker) else 0)
+      v_ego = float(car_state.vEgo)
+      if math.isfinite(v_ego) and v_ego >= 0.0:
+        data["vMps"] = v_ego
+      # Vertical slope cue from modelV2 path (positive = climbing flyover, negative = descending underpass/tunnel).
+      if (pos := data.get("p")) and isinstance(pos, dict):
+        xs, zs = pos.get("x") or (), pos.get("z") or ()
+        if len(xs) >= 2 and len(zs) >= 2:
+          dx = float(xs[-1]) - float(xs[0])
+          dz = float(zs[-1]) - float(zs[0])
+          if math.isfinite(dx) and math.isfinite(dz) and dx > 5.0:
+            data["pt"] = min(max(dz / dx, -0.25), 0.25)
     except Exception:
       pass
     if sm.valid.get('controlsState'):
       try:
         controls_state = sm['controlsState']
         steering_demand = None
+        if sm.valid.get('carState'):
+          yaw_rate = float(controls_state.curvature) * float(sm['carState'].vEgo)
+          if math.isfinite(yaw_rate):
+            data['yr'] = min(max(yaw_rate, -2.0), 2.0)
         if controls_state.lateralControlState.which() == 'angleState':
           if sm.valid.get('carState') and sm.valid.get('liveParameters'):
             car_state = sm['carState']
