@@ -59,4 +59,6 @@ MSG = {
   "DOWNLOAD_TRANSPORT": "videoDownloadTransport",
   "DOWNLOAD_CANCEL": "videoDownloadCancel",
   "ERROR": "videoError",
+  "DRIVE_LOG_REQ": "driveLogReq",
+  "DRIVE_LOG_RESP": "driveLogResp",
 }

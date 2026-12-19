@@ -40,6 +40,7 @@ from openpilot.selfdrive.appbridged.video_scanner import (
   scan_drives,
   validate_storage,
 )
+from openpilot.selfdrive.appbridged.drive_log_summary import summarize_drive_log
 from openpilot.selfdrive.appbridged.video_thumbnail_cache import (
   _generate_thumb,
   prune_orphan_thumb_cache,
@@ -935,6 +936,25 @@ class VideoProtocolHandler:
         cancelled = self._handle_cancel(msg)
       if cancelled:
         self._request_session_hygiene(include_scan=False)
+    elif t == MSG["DRIVE_LOG_REQ"]:
+      self._handle_drive_log_req(msg)
+
+  def _handle_drive_log_req(self, msg: dict):
+    drive_id = str(msg.get("driveId") or "").strip()
+    if not drive_id:
+      self._send({"msgType": MSG["DRIVE_LOG_RESP"], "driveId": "", "ok": False, "error": "drive_not_found"})
+      return
+    def worker():
+      try:
+        summary = summarize_drive_log(drive_id)
+      except Exception as e:
+        summary = {"driveId": drive_id, "ok": False, "error": str(e)[:80]}
+      summary["msgType"] = MSG["DRIVE_LOG_RESP"]
+      # Every other _send in this handler runs under the lock; chunk_and_send assigns message ids
+      # and writes BLE chunks in a loop, so two concurrent senders could collide on the channel.
+      with self._lock:
+        self._send(summary)
+    threading.Thread(target=worker, daemon=True).start()
 
   def _tick_hotspot_warm(self, cur_time: float) -> None:
     if self._is_busy():

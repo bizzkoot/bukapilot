@@ -20,7 +20,8 @@ from openpilot.selfdrive.nav.route_engine import Coordinate, NavigationRoute, Ro
 from openpilot.selfdrive.appbridged.nav_route_transfer import ROUTE_TRANSFER_IDLE_TIMEOUT_SECONDS
 from openpilot.selfdrive.nav.navigationd_policy import (
   NAV_STATIONARY_SPEED_MPS, ROUTE_FAILURE_RETRY_LIMIT, SAME_ROUTE_REROUTE_HOLD_SECONDS,
-  nav_location_sources_match, route_failure_retry_ready, same_route_reroute_blocked,
+  device_gps_fallback_ready, nav_location_sources_match, route_failure_retry_ready,
+  same_route_reroute_blocked,
 )
 
 NAVIGATIOND_HZ = 1
@@ -116,6 +117,8 @@ class Navigationd:
     self._last_bearing: float | None = None
     self._gps_was_valid = False
     self._gps_regain_grace_until = 0.0
+    self._last_match_accepted_at = 0.0
+    self._device_gps_fallback_active = False
     self._off_route_started_at: float | None = None
     self._bearing_misaligned_started_at: float | None = None
     self._arrival_started_at: float | None = None
@@ -729,6 +732,43 @@ class Navigationd:
         self.params.remove('NavRoadMatch')
     return False, speed
 
+  def _location_source(self) -> str:
+    source = self.params.get('NavLocationSource') or b'device'
+    if isinstance(source, bytes):
+      source = source.decode('utf-8', errors='replace')
+    return source
+
+  def _phone_match_unavailable(self, payload: str | bytes, speed: float) -> tuple[bool, float]:
+    """No usable phone match: fall back to the device's own GPS once the phone goes quiet.
+
+    NavLocationSource is PERSISTENT, so a closed/crashed phone app would otherwise leave the
+    unit stalled at waiting_for_gps with a route (and stop list) it can no longer progress.
+    The param is left on 'phone' so a returning phone takes over again without a re-route.
+    """
+    self._reject_nav_match(payload, speed)
+    source = self._location_source()
+    gps = self.sm['gpsLocation'] if (self.sm.seen['gpsLocation'] and self.sm.valid['gpsLocation']) else None
+    lat = float(getattr(gps, 'latitude', 0.0) or 0.0) if gps is not None else 0.0
+    lon = float(getattr(gps, 'longitude', 0.0) or 0.0) if gps is not None else 0.0
+    has_fix = bool(gps is not None and getattr(gps, 'hasFix', False)
+                   and isfinite(lat) and isfinite(lon) and abs(lat) <= 90 and abs(lon) <= 180)
+    now = monotonic()
+    since = (now - self._last_match_accepted_at) if self._last_match_accepted_at > 0 else None
+    if not device_gps_fallback_ready(source, since, has_fix):
+      self._device_gps_fallback_active = False
+      return False, speed
+    self._last_position = Coordinate(lat, lon)
+    bearing = float(getattr(gps, 'bearingDeg', 0.0) or 0.0)
+    self._last_bearing = bearing if isfinite(bearing) and 0 <= bearing < 360 else None
+    self._last_gps_timestamp_ms = int(getattr(gps, 'unixTimestampMillis', 0) or 0) or 1
+    if not self._device_gps_fallback_active:
+      self._device_gps_fallback_active = True
+      cloudlog.warning(
+        f"navigationd device_gps_fallback engaged source={source} stale_s={since} "
+        f"pos=({lat:.5f},{lon:.5f})"
+      )
+    return True, speed
+
   def _update_location(self) -> tuple[bool, float]:
     """Use device telemetry for speed, but only a fresh Mapbox match for nav coordinates."""
     self.sm.update(0)
@@ -740,14 +780,13 @@ class Navigationd:
       speed = max(speed, gps_speed)
     self._last_speed_mps = speed
 
-    if isinstance(source := self.params.get('NavLocationSource') or b'device', bytes):
-      source = source.decode('utf-8', errors='replace')
+    source = self._location_source()
     payload = self.params.get('NavRoadMatch') or ''
     if isinstance(payload, bytes): payload = payload.decode('utf-8', errors='replace')
     try:
       match = json.loads(payload)
       if not isinstance(match, dict):
-        return self._reject_nav_match(payload, speed)
+        return self._phone_match_unavailable(payload, speed)
       timestamp = match.get('sourceTimestamp')
       mapbox_timestamp = match.get('mapboxMatchedAt')
       received_at = match.get('receivedAtMonotonic')
@@ -765,7 +804,7 @@ class Navigationd:
           or not all(type(value) in (int, float) and isfinite(value) for value in (lat, lon, confidence))
           or abs(lat) > 90 or abs(lon) > 180
           or not 0.8 <= confidence <= 1.0):
-        return self._reject_nav_match(payload, speed)
+        return self._phone_match_unavailable(payload, speed)
       matched_position = Coordinate(lat, lon)
       has_previous_match = self._last_gps_timestamp_ms > 0 and self._last_position is not None
       vehicle_stopped = (self.sm.seen['carState'] and self.sm.valid['carState']
@@ -792,9 +831,13 @@ class Navigationd:
                             and isfinite(bearing) and 0 <= bearing < 360 else None)
       if isinstance(speed_mps := match.get('speedMps'), (int, float)) and isfinite(speed_mps) and speed_mps >= 0:
         self._last_speed_mps = max(self._last_speed_mps, float(speed_mps))
+      self._last_match_accepted_at = monotonic()
+      if self._device_gps_fallback_active:
+        self._device_gps_fallback_active = False
+        cloudlog.warning("navigationd device_gps_fallback released phone_match_resumed")
       return True, self._last_speed_mps
     except (TypeError, ValueError, OverflowError):
-      return self._reject_nav_match(payload, speed)
+      return self._phone_match_unavailable(payload, speed)
 
   def _navigation_position(self) -> Coordinate | None:
     if self._last_position is None or self._last_gps_timestamp_ms <= 0:
