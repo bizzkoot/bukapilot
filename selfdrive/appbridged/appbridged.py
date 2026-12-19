@@ -879,7 +879,7 @@ class AppBridge:
     string_keys = {
       'FeaturesPackage', 'CarName', 'UpdaterTargetBranch',
       'UpdaterState', 'UpdateFailedCount', 'LastUpdateTime',
-      'GithubUsername', 'GsmApn', 'DrivePathOffset', 'CornerLookahead', 'DngaSteerDeltaUp'
+      'GithubUsername', 'GsmApn', 'DrivePathOffset'
     }
 
     for key in bool_keys:
@@ -887,6 +887,11 @@ class AppBridge:
     for key in string_keys:
       sett[key] = safe_get(key, False)
     sett['UpdaterOriginRepo'] = updater_origin_repo()
+    try:
+      from openpilot.common.ka2_lat_tune import read_lat_tune
+      sett.update(read_lat_tune())
+    except Exception as e:
+      cloudlog.error(f"ka2_lat_tune read error: {e}")
     try:
       self.ble.chunk_and_send(CHANNEL_SETTINGS, msgpack.packb(sett))
     except Exception as e:
@@ -2432,6 +2437,17 @@ class AppBridge:
             features.set_features(features_to_set)
           if (apn := settings.pop('GsmApn', None)) is not None:
             self.hw_helper.update_gsm_apn(apn)
+          lat_tune_updates = {}
+          if 'CornerLookahead' in settings:
+            lat_tune_updates['CornerLookahead'] = settings.pop('CornerLookahead')
+          if 'DngaSteerDeltaUp' in settings:
+            lat_tune_updates['DngaSteerDeltaUp'] = settings.pop('DngaSteerDeltaUp')
+          if lat_tune_updates:
+            try:
+              from openpilot.common.ka2_lat_tune import write_lat_tune
+              write_lat_tune(lat_tune_updates)
+            except Exception as e:
+              cloudlog.error(f"ka2_lat_tune write error: {e}")
           # Put string setting if not one of the above keys, ensure above keys are popped so they will not be set below
           safe_put_all(settings)
         case 'resetCalibration':

@@ -85,18 +85,12 @@ def apply_parallel_output_shift(model_output: dict[str, np.ndarray], offset_m: f
 
 
 def read_corner_lookahead(params: Params) -> float:
-  raw = params.get("CornerLookahead")
+  del params
+  from openpilot.common.ka2_lat_tune import read_lat_tune
   try:
-    val = float(raw or "0.0")
-    if val not in (0.0, 0.1, 0.2):
-      val = min((0.0, 0.1, 0.2), key=lambda x: abs(x - max(0.0, min(0.2, val))))
-  except (TypeError, ValueError):
-    cloudlog.warning("CornerLookahead invalid (%r), resetting to 0.0", raw)
-    val = 0.0
-
-  if (stored := "0.0" if val == 0.0 else f"{val:.2f}") != raw:
-    params.put("CornerLookahead", stored)
-  return val
+    return float(read_lat_tune()["CornerLookahead"])
+  except Exception:
+    return 0.0
 
 
 def read_drive_path_offset(params: Params) -> float:
