@@ -888,6 +888,17 @@ class AppBridge:
       sett[key] = safe_get(key, False)
     sett['UpdaterOriginRepo'] = updater_origin_repo()
     try:
+      target_branch = (sett.get('UpdaterTargetBranch') or '').strip()
+      if target_branch:
+        rev = subprocess.check_output(
+          ['git', '-C', BASEDIR, 'rev-parse', '--short', f'origin/{target_branch}'],
+          stderr=subprocess.DEVNULL, timeout=1.0
+        ).decode().strip()
+        if rev:
+          sett['UpdaterAvailableCommit'] = rev
+    except Exception:
+      pass
+    try:
       from openpilot.common.ka2_lat_tune import read_lat_tune
       sett.update(read_lat_tune())
     except Exception as e:
