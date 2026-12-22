@@ -2470,6 +2470,10 @@ class AppBridge:
             lat_tune_updates['CornerLookahead'] = settings.pop('CornerLookahead')
           if 'DngaSteerDeltaUp' in settings:
             lat_tune_updates['DngaSteerDeltaUp'] = settings.pop('DngaSteerDeltaUp')
+          if 'CemModelStop' in settings:
+            lat_tune_updates['CemModelStop'] = settings.pop('CemModelStop')
+          if 'CemLowSpeed' in settings:
+            lat_tune_updates['CemLowSpeed'] = settings.pop('CemLowSpeed')
           if lat_tune_updates:
             try:
               from openpilot.common.ka2_lat_tune import write_lat_tune

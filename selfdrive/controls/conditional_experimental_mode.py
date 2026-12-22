@@ -22,12 +22,22 @@ class ConditionalExperimentalMode:
 
     self.params = Params()
     self.cem_enabled = False
+    self.cem_model_stop = False
+    self.cem_low_speed = False
     self.frame = 0
 
   def update(self, car_state, lead, model_data, controls_state):
     # model_data is modelV2; curvature can be 0 when orientationRate.z/velocity.x are empty or zero (e.g. RKNN policy output or first frames)
     if self.frame % 10 == 0:
       self.cem_enabled = self.params.get_bool("ConditionalExperimentalMode")
+      try:
+        from openpilot.common.ka2_lat_tune import read_lat_tune
+        tune = read_lat_tune()
+        self.cem_model_stop = tune["CemModelStop"] == "1"
+        self.cem_low_speed = tune["CemLowSpeed"] == "1"
+      except Exception:
+        self.cem_model_stop = False
+        self.cem_low_speed = False
 
     v_ego = car_state.vEgo
 
@@ -108,15 +118,13 @@ class ConditionalExperimentalMode:
       below_low_speed = v_ego < LOW_SPEED_LIMIT
 
       should_enable = curve_detected or slow_lead_detected
-      personality_type = int(self.params.get("LongitudinalPersonality"))
-
-      if (personality_type == 0):
-        if not self.cem_enabled:
-          should_enable = False
-      elif (personality_type == 1):
-        should_enable |= model_stopping_detected
+      if not self.cem_enabled:
+        should_enable = False
       else:
-        should_enable |= model_stopping_detected or below_low_speed
+        if self.cem_model_stop:
+          should_enable |= model_stopping_detected
+        if self.cem_low_speed:
+          should_enable |= below_low_speed
 
       if should_enable != controls_state.experimentalMode:
         self.params.put_bool("ExperimentalMode", should_enable)
