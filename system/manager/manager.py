@@ -133,11 +133,22 @@ def manager_thread() -> None:
 
   started_prev = False
   ignition_prev = False
+  try:
+    from openpilot.common.ka2_update_mode import clear_update_mode, is_update_mode_active
+    clear_update_mode()
+  except Exception:
+    is_update_mode_active = None
 
   while True:
     sm.update(1000)
 
     started = sm['deviceState'].started
+    if started and is_update_mode_active is not None:
+      try:
+        if is_update_mode_active(params.get("UpdaterState"), auto_clear=True):
+          started = False
+      except Exception:
+        pass
 
     if started and not started_prev:
       params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)

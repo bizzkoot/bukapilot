@@ -324,8 +324,8 @@ def reset_calibration(state):
     params.remove("LiveDelay")
     params.put_bool_nonblocking("OnroadCycleRequested", True)
 
-def do_reboot(state):
-  if state == log.SelfdriveState.OpenpilotState.disabled:
+def do_reboot(state, is_offroad=False):
+  if is_offroad or state == log.SelfdriveState.OpenpilotState.disabled:
     params.put_bool_nonblocking("DoReboot", True)
 
 
@@ -375,6 +375,9 @@ class AppBridge:
     self.active_wlan_ssid = None
     self.wifi_connect_attempt_ssid = None
     self.wifi_connect_attempt_start_time = None
+    self._standstill_since = None
+    self._last_update_mode_touch = 0.0
+    self._update_mode_error = ""
     threading.Thread(target=self.ble.start, daemon=True).start() # Start BLE peripheral
     self.receiver = ChunkReceiver(self.ble) # Handle incoming messages in separate thread
     self.send_channel = None # Keep track of which channel to send messages
@@ -920,6 +923,22 @@ class AppBridge:
       sett.update(read_lat_tune())
     except Exception as e:
       cloudlog.error(f"ka2_lat_tune read error: {e}")
+    try:
+      from openpilot.common.ka2_update_mode import STANDSTILL_DEBOUNCE_S, is_update_mode_active
+      sett['updateModeActive'] = is_update_mode_active(sett.get('UpdaterState'), auto_clear=False)
+      cs = self.sm['carState']
+      is_still = bool(cs.standstill and abs(cs.vEgo) < 0.1) if self.sm.alive['carState'] else False
+      sett['standstill'] = is_still
+      held_still = (self._standstill_since is not None) and ((monotonic() - self._standstill_since) >= STANDSTILL_DEBOUNCE_S)
+      sett['canEnterUpdateMode'] = bool(
+        (not is_offroad)
+        and is_still
+        and held_still
+        and state == log.SelfdriveState.OpenpilotState.disabled
+      )
+      sett['updateModeError'] = self._update_mode_error
+    except Exception as e:
+      cloudlog.error(f"ka2_update_mode status error: {e}")
     try:
       self.ble.chunk_and_send(CHANNEL_SETTINGS, msgpack.packb(sett))
     except Exception as e:
@@ -2485,7 +2504,47 @@ class AppBridge:
         case 'resetCalibration':
           reset_calibration(state)
         case 'reboot':
-          do_reboot(state)
+          do_reboot(state, is_offroad=is_offroad)
+        case 'enterUpdateMode':
+          try:
+            from openpilot.common.ka2_update_mode import STANDSTILL_DEBOUNCE_S, enter_update_mode
+            if settings.get('source') != 'kommuai-app' or not bool(settings.get('confirm')):
+              self._update_mode_error = "Update Mode requires confirmation from the companion app."
+            elif is_offroad:
+              self._update_mode_error = ""
+            elif state != log.SelfdriveState.OpenpilotState.disabled:
+              self._update_mode_error = "Disengage driving assistance before entering Update Mode."
+            else:
+              cs = self.sm['carState']
+              is_still = bool(self.sm.alive['carState'] and cs.standstill and abs(cs.vEgo) < 0.1)
+              held_still = (self._standstill_since is not None) and ((cur_time - self._standstill_since) >= STANDSTILL_DEBOUNCE_S)
+              if not is_still or not held_still:
+                self._update_mode_error = "Bring the vehicle to a full stop for at least 2 seconds first."
+              else:
+                enter_update_mode(source='kommuai-app')
+                self._update_mode_error = ""
+                cloudlog.info("appbridged: entered parked update mode")
+          except Exception as e:
+            self._update_mode_error = f"Failed to enter Update Mode: {e}"
+            cloudlog.error(f"enterUpdateMode error: {e}")
+        case 'exitUpdateMode':
+          try:
+            from openpilot.common.ka2_update_mode import clear_update_mode, is_updater_busy
+            if is_updater_busy(params.get("UpdaterState")):
+              self._update_mode_error = "Updater is busy — wait until it finishes before exiting."
+            else:
+              clear_update_mode()
+              self._update_mode_error = ""
+              cloudlog.info("appbridged: exited parked update mode")
+          except Exception as e:
+            self._update_mode_error = f"Failed to exit Update Mode: {e}"
+            cloudlog.error(f"exitUpdateMode error: {e}")
+        case 'updateModeHeartbeat':
+          try:
+            from openpilot.common.ka2_update_mode import touch_update_mode
+            touch_update_mode()
+          except Exception:
+            pass
         case 'tncAccepted':
           params.put_nonblocking("HasAcceptedTerms", terms_version)
           params.put_nonblocking("CompletedTrainingVersion", training_version)
@@ -2500,7 +2559,7 @@ class AppBridge:
             case 'check':
               send_update_signal("check")
             case 'install':
-              do_reboot(state)
+              do_reboot(state, is_offroad=is_offroad)
             case 'fetch':
               send_update_signal("fetch")
         case 'ssh':
@@ -2661,6 +2720,20 @@ class AppBridge:
       if self.ble.connected: # Only receive/send if connected
         is_offroad = None # Always get latest is_offroad
         state = None
+        # Track debounced standstill while onroad and refresh Update Mode heartbeat while connected
+        try:
+          cs = self.sm['carState']
+          if self.sm.alive['carState'] and cs.standstill and abs(cs.vEgo) < 0.1:
+            if self._standstill_since is None:
+              self._standstill_since = cur_time
+          else:
+            self._standstill_since = None
+          if cur_time - self._last_update_mode_touch >= 10.0:
+            self._last_update_mode_touch = cur_time
+            from openpilot.common.ka2_update_mode import touch_update_mode
+            touch_update_mode()
+        except Exception:
+          pass
         # Apply any newly received message before sending
         while (msg := self.receiver.get_message()) is not None:
           if not (res := self.handle_send_channel(msg)):
