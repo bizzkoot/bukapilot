@@ -114,6 +114,13 @@ class Car:
       self.CI, self.CP = CI, CI.CP
       self.RI = RI
 
+    if self.CP.brand == "dnga" and getattr(self.CI, "CC", None) is not None and getattr(self.CI.CC, "params", None) is not None:
+      try:
+        from openpilot.common.ka2_lat_tune import read_lat_tune
+        self.CI.CC.params.STEER_DELTA_UP = int(read_lat_tune()["DngaSteerDeltaUp"])
+      except Exception:
+        self.CI.CC.params.STEER_DELTA_UP = 3
+
     self.CP.alternativeExperience = 0
     openpilot_enabled_toggle = self.params.get_bool("OpenpilotEnabledToggle")
     controller_available = self.CI.CC is not None and openpilot_enabled_toggle and not self.CP.dashcamOnly
