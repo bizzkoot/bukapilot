@@ -34,6 +34,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DisablePowerDown", {PERSISTENT, BOOL}},
     {"DisableUpdates", {PERSISTENT, BOOL}},
     {"DisengageOnAccelerator", {PERSISTENT, BOOL, "0"}},
+    {"CornerLookahead", {PERSISTENT, STRING, "0.0"}},
+    {"DngaSteerDeltaUp", {PERSISTENT, STRING, "3"}},
     {"DrivePathOffset", {PERSISTENT, STRING, "0.0"}},
     {"DongleId", {PERSISTENT, STRING}},
     {"DoReboot", {CLEAR_ON_MANAGER_START, BOOL}},
