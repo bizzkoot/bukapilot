@@ -39,7 +39,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
-from openpilot.common.transformations.model import get_warp_matrix
+from openpilot.common.transformations.model import get_warp_matrix, medmodel_fl, sbigmodel_fl
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
@@ -53,6 +53,62 @@ LAT_SMOOTH_SECONDS = 0.0
 LONG_SMOOTH_SECONDS = 0.3
 MIN_LAT_CONTROL_SPEED = 0.3
 BIG_MODEL_TIMEOUT = 60
+
+# KA2 camera crop offset baseline (restored from the pre-1.0 modeld).
+KA2_MODEL_X_OFFSET_PIX = -30.0
+DRIVE_PATH_OFFSET_LIMIT_M = 0.25
+DRIVE_PATH_OFFSET_STEP = 0.05
+DRIVE_PATH_OFFSET_REF_X_M = 20.0
+
+
+def drive_path_offset_pix(offset_m: float, model_fl: float) -> float:
+  return 0.0 if not offset_m else model_fl * offset_m / DRIVE_PATH_OFFSET_REF_X_M
+
+
+def build_model_transforms(device_from_calib_euler, main_intrinsics, extra_intrinsics, offset_m: float):
+  # Positive DrivePathOffset (right hug) shifts the model warp so the lane target moves right.
+  base_x_offset = KA2_MODEL_X_OFFSET_PIX if KA2 else 0.0
+  main_pix = base_x_offset - drive_path_offset_pix(offset_m, medmodel_fl)
+  extra_pix = base_x_offset - drive_path_offset_pix(offset_m, sbigmodel_fl)
+  main_transform = get_warp_matrix(device_from_calib_euler, main_intrinsics, False, x_offset_pix=main_pix).astype(np.float32)
+  extra_transform = get_warp_matrix(device_from_calib_euler, extra_intrinsics, True, x_offset_pix=extra_pix).astype(np.float32)
+  return main_transform, extra_transform
+
+
+def apply_parallel_output_shift(model_output: dict[str, np.ndarray], offset_m: float) -> None:
+  if not offset_m or 'plan' not in model_output:
+    return
+  plan = model_output['plan'][0]
+  yc = Plan.POSITION.start + 1
+  if delta := offset_m - plan[0, yc]:
+    plan[:, yc] += delta
+    if 'lane_lines' in model_output:
+      ll = model_output['lane_lines'][0]
+      ll[1, :, 1] += delta
+      ll[2, :, 1] += delta
+
+
+def read_drive_path_offset(params: Params) -> float:
+  raw = params.get("DrivePathOffset")
+  if isinstance(raw, bytes):
+    raw = raw.decode("utf-8", errors="replace")
+  raw = str(raw or "").strip()
+  try:
+    val = float(raw or "0.0")
+    if not -DRIVE_PATH_OFFSET_LIMIT_M <= val <= DRIVE_PATH_OFFSET_LIMIT_M:
+      raise ValueError
+    steps = int(round(2 * DRIVE_PATH_OFFSET_LIMIT_M / DRIVE_PATH_OFFSET_STEP))
+    if not 0 <= (idx := int(round((val + DRIVE_PATH_OFFSET_LIMIT_M) / DRIVE_PATH_OFFSET_STEP))) <= steps:
+      raise ValueError
+    val = round(-DRIVE_PATH_OFFSET_LIMIT_M + idx * DRIVE_PATH_OFFSET_STEP, 2)
+  except (TypeError, ValueError):
+    if raw:
+      cloudlog.warning("DrivePathOffset invalid (%r), resetting to 0.0", raw)
+    val = 0.0
+
+  if (stored := "0.0" if val == 0.0 else f"{val:.2f}") != raw:
+    params.put("DrivePathOffset", stored, block=False)
+  return val
 
 
 def read_corner_lookahead() -> float:
@@ -388,6 +444,9 @@ def main(demo=False):
 
   model_transform_main = np.zeros((3, 3), dtype=np.float32)
   model_transform_extra = np.zeros((3, 3), dtype=np.float32)
+  calib_euler = None
+  calib_main_intrinsics = None
+  calib_extra_intrinsics = None
   extrinsics_calibration_seen = False
   buf_main, buf_extra = None, None
   meta_main = FrameMeta()
@@ -399,6 +458,8 @@ def main(demo=False):
   else:
     CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
   cloudlog.info("modeld got CarParams: %s", CP.brand)
+  drive_path_offset = read_drive_path_offset(params)
+  cloudlog.info("modeld DrivePathOffset: %.2f m", drive_path_offset)
   corner_lookahead = read_corner_lookahead()
   cloudlog.info("modeld CornerLookahead: %.2f s", corner_lookahead)
 
@@ -450,14 +511,24 @@ def main(demo=False):
     v_ego = max(sm["carState"].vEgo, 0.)
     lat_delay = sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
-      device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
+      calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
-      main_intrinsics = dc.wide_road.intrinsics if main_wide_camera else dc.narrow_road.intrinsics
-      model_transform_main = get_warp_matrix(device_from_calib_euler, main_intrinsics, False).astype(np.float32)
+      calib_main_intrinsics = dc.wide_road.intrinsics if main_wide_camera else dc.narrow_road.intrinsics
       has_wide_camera = use_extra_client or main_wide_camera
-      extra_intrinsics = dc.wide_road.intrinsics if has_wide_camera else dc.narrow_road.intrinsics
-      model_transform_extra = get_warp_matrix(device_from_calib_euler, extra_intrinsics, True).astype(np.float32)
+      calib_extra_intrinsics = dc.wide_road.intrinsics if has_wide_camera else dc.narrow_road.intrinsics
+      model_transform_main, model_transform_extra = build_model_transforms(
+        calib_euler, calib_main_intrinsics, calib_extra_intrinsics, drive_path_offset)
       extrinsics_calibration_seen = True
+
+    if run_count % 20 == 0:
+      # Pick up DrivePathOffset changes from the companion app ~1 Hz without restarting modeld.
+      new_offset = read_drive_path_offset(params)
+      if new_offset != drive_path_offset:
+        drive_path_offset = new_offset
+        cloudlog.warning("modeld DrivePathOffset: %.2f m", drive_path_offset)
+        if calib_euler is not None:
+          model_transform_main, model_transform_extra = build_model_transforms(
+            calib_euler, calib_main_intrinsics, calib_extra_intrinsics, drive_path_offset)
 
     traffic_convention = np.zeros(2)
     traffic_convention[int(is_rhd)] = 1
@@ -515,6 +586,7 @@ def main(demo=False):
 
       if not sm['carControl'].latActive:
         prev_action.desiredCurvature = sm['controlsState'].curvature
+      apply_parallel_output_shift(model_output, drive_path_offset)
       action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
