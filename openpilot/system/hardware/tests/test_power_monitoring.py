@@ -16,7 +16,7 @@ def set_mock_time(value):
   ssb = value
 
 TEST_DURATION_S = 50
-GOOD_VOLTAGE = 12 * 1e3
+GOOD_VOLTAGE = 12.5 * 1e3
 VOLTAGE_BELOW_PAUSE_CHARGING = (VBATT_PAUSE_CHARGING - 1) * 1e3
 
 def pm_patch(mocker, name, value, constant=False):
@@ -29,6 +29,7 @@ def pm_patch(mocker, name, value, constant=False):
 class TestPowerMonitoring(OpenpilotTestCase):
   def setup_method(self):
     self._fixture("mocker").patch("time.monotonic", mock_time_monotonic)
+    self._fixture("mocker").patch("openpilot.system.hardware.power_monitoring.has_active_ssh_session", return_value=False)
     self.params = Params()
 
   # Test to see that it doesn't do anything when pandaState is None
@@ -195,3 +196,18 @@ class TestPowerMonitoring(OpenpilotTestCase):
                                        offroad_timestamp,
                                        started_seen), \
                     f"Should shutdown after {DELAY_SHUTDOWN_TIME_S} seconds offroad time"
+
+  def test_ssh_and_upload_hold_shutdown(self, mocker):
+    pm = PowerMonitoring()
+    pm.car_battery_capacity_uWh = 0
+    offroad_timestamp = ssb
+    pm.calculate(GOOD_VOLTAGE, False)
+    for _ in range(DELAY_SHUTDOWN_TIME_S + 1):
+      mock_time_monotonic()
+
+    pm_patch(mocker, "has_active_ssh_session", True)
+    assert not pm.should_shutdown(False, True, offroad_timestamp, True)
+
+    pm_patch(mocker, "has_active_ssh_session", False)
+    assert not pm.should_shutdown(False, True, offroad_timestamp, True, upload_pending=True)
+    assert pm.should_shutdown(False, True, offroad_timestamp, True, upload_pending=False)
