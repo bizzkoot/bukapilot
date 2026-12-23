@@ -1,6 +1,7 @@
 from __future__ import annotations
 import json
 import math
+import time
 from cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
@@ -9,6 +10,8 @@ from numpy import interp
 
 _last_logged_nav_desire: str | None = None
 _last_logged_nav_gate: tuple | None = None
+_keep_active_desire: str | None = None
+_keep_cooldown_until: float = 0.0
 
 LaneChangeDirection = log.LaneChangeDirection
 TURN_IMMINENT_V = [0.0, 5.0, 10.0]
@@ -16,6 +19,8 @@ TURN_IMMINENT_D = [20.0, 25.0, 30.0]
 KEEP_IMMINENT_V = [0.0, 15.0, 30.0]
 KEEP_IMMINENT_D = [25.0, 90.0, 160.0]
 AMBIGUOUS_SPLIT_SCALE = 0.6
+SPLIT_MANEUVER_TYPES = ("off ramp", "fork")
+KEEP_RETRIGGER_COOLDOWN_S = 3.0
 LANE_CHANGE_SPEED_MIN = 20 * CV.MPH_TO_MS
 
 
@@ -34,7 +39,7 @@ def _load_state() -> dict:
 def _effective_modifier(state: dict, v_ego: float, maneuver_distance: float) -> str:
   modifier = str(state.get("maneuverModifier") or "")
   mtype = str(state.get("maneuverType") or "").lower()
-  if mtype in ("off ramp", "fork") and any(x in modifier.lower() for x in ("left", "right")):
+  if mtype in SPLIT_MANEUVER_TYPES and any(x in modifier.lower() for x in ("left", "right")):
     keep_dist = float(interp(v_ego, KEEP_IMMINENT_V, KEEP_IMMINENT_D))
     same_side_lanes = int(_number(state.get("sameSideLaneCount")))
     lane_count = int(_number(state.get("laneCount")))
@@ -48,12 +53,39 @@ def _effective_modifier(state: dict, v_ego: float, maneuver_distance: float) -> 
     if active in ("slightRight", "right"): return "slightRight"
     if active == "straight": return ""
     return ""
+  # Never allow slightLeft/slightRight keep desires on non-split maneuvers (e.g. "continue").
+  if modifier in ("slightLeft", "slightRight"):
+    return ""
   return modifier
 
 
 
+def _update_keep_state(desire: log.Desire) -> None:
+  global _keep_active_desire, _keep_cooldown_until
+  now = time.monotonic()
+  name = desire if isinstance(desire, str) else str(desire).split(".")[-1]
+  if name in ("keepLeft", "keepRight"):
+    _keep_active_desire = name
+    return
+  if _keep_active_desire is not None:
+    _keep_cooldown_until = now + KEEP_RETRIGGER_COOLDOWN_S
+    _keep_active_desire = None
+
+
+def _keep_cooldown_active(target_name: str) -> bool:
+  return _keep_active_desire != target_name and time.monotonic() < _keep_cooldown_until
+
+
+def _is_multi_lane_for_keep_right(state: dict) -> bool:
+  # Block keepRight on single-lane or unmarked two-way roads (Malaysia LHT oncoming lane is on the right).
+  lane_count = int(_number(state.get("laneCount")))
+  same_side_lanes = int(_number(state.get("sameSideLaneCount")))
+  return lane_count >= 2 and same_side_lanes >= 1
+
+
 def _log_nav_desire(desire: log.Desire, *, modifier: str = "", maneuver_distance: float = 0.0, v_ego: float = 0.0) -> None:
   global _last_logged_nav_desire
+  _update_keep_state(desire)
   name = desire if isinstance(desire, str) else str(desire).split(".")[-1]
   if name == _last_logged_nav_desire:
     return
@@ -137,11 +169,15 @@ def navigation_desire(carstate, lateral_active: bool) -> log.Desire:
       _log_nav_gate(modifier, "lane_positioning_disabled", carstate, lateral_active, maneuver_distance)
       _log_nav_desire(log.Desire.none)
       return log.Desire.none
-    if carstate.rightBlinker or carstate.leftBlindspot:
+    if not carstate.leftBlinker or carstate.rightBlinker or carstate.leftBlindspot or carstate.standstill:
       _log_nav_gate(modifier, "lane_position_safety", carstate, lateral_active, maneuver_distance)
       _log_nav_desire(log.Desire.none)
       return log.Desire.none
     if carstate.steeringPressed and carstate.steeringTorque > 0:
+      if _keep_cooldown_active("keepLeft"):
+        _log_nav_gate(modifier, "cooldown", carstate, lateral_active, maneuver_distance)
+        _log_nav_desire(log.Desire.none)
+        return log.Desire.none
       _log_nav_desire(log.Desire.keepLeft, modifier=modifier, maneuver_distance=maneuver_distance, v_ego=carstate.vEgo)
       return log.Desire.keepLeft
     _log_nav_gate(modifier, "steering_confirmation", carstate, lateral_active, maneuver_distance)
@@ -152,11 +188,19 @@ def navigation_desire(carstate, lateral_active: bool) -> log.Desire:
       _log_nav_gate(modifier, "lane_positioning_disabled", carstate, lateral_active, maneuver_distance)
       _log_nav_desire(log.Desire.none)
       return log.Desire.none
-    if carstate.leftBlinker or carstate.rightBlindspot:
+    if not _is_multi_lane_for_keep_right(state):
+      _log_nav_gate(modifier, "single_or_unmarked_road", carstate, lateral_active, maneuver_distance)
+      _log_nav_desire(log.Desire.none)
+      return log.Desire.none
+    if not carstate.rightBlinker or carstate.leftBlinker or carstate.rightBlindspot or carstate.standstill:
       _log_nav_gate(modifier, "lane_position_safety", carstate, lateral_active, maneuver_distance)
       _log_nav_desire(log.Desire.none)
       return log.Desire.none
     if carstate.steeringPressed and carstate.steeringTorque < 0:
+      if _keep_cooldown_active("keepRight"):
+        _log_nav_gate(modifier, "cooldown", carstate, lateral_active, maneuver_distance)
+        _log_nav_desire(log.Desire.none)
+        return log.Desire.none
       _log_nav_desire(log.Desire.keepRight, modifier=modifier, maneuver_distance=maneuver_distance, v_ego=carstate.vEgo)
       return log.Desire.keepRight
     _log_nav_gate(modifier, "steering_confirmation", carstate, lateral_active, maneuver_distance)
