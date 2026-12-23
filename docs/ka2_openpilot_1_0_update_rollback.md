@@ -104,3 +104,18 @@ After reverting, restore the saved params/calibration backup or expect a fresh c
   now on `op10_pre_release_2`.
 - If the updater fails before finalizing, `pre_release_2` keeps booting; do not delete
   `/data/safe_staging/old_openpilot` manually during a swap.
+
+
+## Live KA2 check (2026-12-24, no upgrade performed)
+
+- Device: `kommu-1161057613bfdeb8`, AGNOS `12.0.1`, branch `pre_release_2` @ `c9dc6986f`, working tree clean.
+- Created on-device backup: `/data/media/0/backup/pre_op10_pre_release_2_20261223/`
+  (`params.tgz` incl. `CalibrationParams`, `boot_scripts.tgz`, `git-state.txt`, `pre_release_2.bundle` 199M).
+- `origin` (`bizzkoot/bukapilot`) now exposes `op10_pre_release_2`; all six submodule commits are
+  reachable from their configured remotes (verified by exact-SHA fetch).
+- Disk: `/data` has only ~2.6G free because `/data/safe_staging/finalized` (~2.6G) is recreated by the
+  updater; `/data/media` has ~5.9G free. Plan for this before any OTA/build.
+- Toolchain: `/usr/local/venv/bin/scons` 4.11.1 and Python 3.12.3 exist in the kommu service PATH, but
+  `/usr/local/venv` lacks `nanobind`, `eigen`, `jinja2` required by the openpilot 1.0 build. The raw dev
+  branch still needs `tools/ka2_setup_build_venv.sh` (`uv`) or, preferably, a prebuilt release branch.
+- Keep `UpdaterTargetBranch=pre_release_2`; do not modify the `pre_release_2` remote branch.
