@@ -14,9 +14,21 @@ if [[ ! -f /KA2 ]]; then
   echo "warning: /KA2 not found; this script is intended for KA2 devices" >&2
 fi
 
-PYTHON="${KA2_BUILD_PYTHON:-/usr/bin/python3.12}"
-if [[ ! -x "$PYTHON" ]]; then
-  PYTHON="/usr/bin/python3"
+# Prefer a Python whose development headers (Python.h) are available for nanobind builds.
+PYTHON="${KA2_BUILD_PYTHON:-}"
+if [[ -z "$PYTHON" ]]; then
+  for candidate in /usr/local/venv/bin/python /usr/local/uv/python/*/bin/python3.12 /usr/bin/python3.12 /usr/bin/python3; do
+    [[ -x "$candidate" ]] || continue
+    inc="$("$candidate" -c 'import sysconfig; print(sysconfig.get_config_var("INCLUDEPY"))' 2>/dev/null || true)"
+    if [[ -n "$inc" && -f "$inc/Python.h" ]]; then
+      PYTHON="$candidate"
+      break
+    fi
+  done
+fi
+if [[ -z "${PYTHON:-}" ]]; then
+  echo "No Python with development headers (Python.h) found" >&2
+  exit 1
 fi
 
 if [[ -n "${UV_VENV_CLEAR:-}" ]]; then
