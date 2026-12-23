@@ -40,14 +40,23 @@ uv sync --group standalone --python .venv/bin/python
 # SConstruct imports ncurses; it is only in openpilot[tools], not standalone.
 uv pip install --python .venv/bin/python comma-deps-ncurses
 
-# cereal gen is Cap'n Proto 1.0.2; comma-deps-capnproto wheel ships 1.0.1 headers.
-# KA2 images usually have matching libs under /usr/local (capnpc 1.0.x).
-INC="$ROOT/.venv/lib/python3.12/site-packages/capnproto/install/include"
+# cereal gen is Cap'n Proto 1.0.2; comma-deps-capnproto wheel ships 1.0.1.
+# KA2 images usually have matching headers/tools/libs under /usr/local (1.0.x).
+CAPNP_PKG="$ROOT/.venv/lib/python3.12/site-packages/capnproto/install"
+INC="$CAPNP_PKG/include"
 if [[ -d /usr/local/include/capnp ]] && [[ -d "$INC" ]] && ! [[ -L "$INC/capnp" ]]; then
   mv "$INC/capnp" "$INC/capnp.venv"
   mv "$INC/kj" "$INC/kj.venv"
   ln -sf /usr/local/include/capnp "$INC/capnp"
   ln -sf /usr/local/include/kj "$INC/kj"
+fi
+if [[ -d /usr/local/include/capnp ]] && [[ -x /usr/local/bin/capnpc ]]; then
+  for f in capnp capnpc capnpc-c++; do
+    [[ -x "/usr/local/bin/$f" ]] && ln -sf "/usr/local/bin/$f" "$CAPNP_PKG/bin/$f"
+  done
+  for f in libcapnp.a libkj.a; do
+    [[ -f "/usr/local/lib/$f" ]] && ln -sf "/usr/local/lib/$f" "$CAPNP_PKG/lib/$f"
+  done
 fi
 
 echo "OK: use $ROOT/.venv/bin/python or: source $ROOT/.venv/bin/activate"
