@@ -71,6 +71,34 @@ def run(cmd: list[str], cwd: str | None = None) -> str:
   return subprocess.check_output(cmd, cwd=cwd, stderr=subprocess.STDOUT, encoding='utf8')
 
 
+def get_submodule_paths(cwd: str) -> list[str]:
+  try:
+    output = run(["git", "config", "--file", ".gitmodules", "--get-regexp", "path"], cwd)
+  except subprocess.CalledProcessError:
+    return []
+
+  paths: list[str] = []
+  for line in output.splitlines():
+    parts = line.strip().split(maxsplit=1)
+    if len(parts) == 2 and parts[1]:
+      paths.append(parts[1])
+  return paths
+
+
+def clear_submodule_path_conflicts(cwd: str) -> None:
+  # On branch transitions (vendored dir -> submodule), stale directories can
+  # remain at submodule paths and make clone fail with "already exists".
+  for rel_path in get_submodule_paths(cwd):
+    abs_path = os.path.join(cwd, rel_path)
+    try:
+      if os.path.islink(abs_path) or os.path.isfile(abs_path):
+        os.unlink(abs_path)
+      elif os.path.isdir(abs_path):
+        shutil.rmtree(abs_path)
+    except Exception:
+      cloudlog.exception(f"failed clearing submodule path conflict: {rel_path}")
+
+
 def set_consistent_flag(consistent: bool) -> None:
   os.sync()
   consistent_file = Path(os.path.join(FINALIZED, ".overlay_consistent"))
@@ -228,7 +256,8 @@ def handle_agnos_update() -> None:
 
   manifest_path = os.path.join(OVERLAY_MERGED, manifest)
   if not os.path.isfile(manifest_path):  # releases before the openpilot/ move
-    manifest_path = os.path.join(OVERLAY_MERGED, "system/hardware/tici/agnos.json")
+    legacy_manifest = "system/hardware/ka2/agnos.json" if KA2 else "system/hardware/tici/agnos.json"
+    manifest_path = os.path.join(OVERLAY_MERGED, legacy_manifest)
   target_slot_number = get_target_slot_number()
   flash_agnos_update(manifest_path, target_slot_number, cloudlog)
 
@@ -315,7 +344,10 @@ class Updater:
       try:
         branch = self.get_branch(basedir)
         commit = self.get_commit_hash(basedir)[:7]
-        with open(os.path.join(basedir, "openpilot", "common", "version.h")) as f:
+        version_path = os.path.join(basedir, "openpilot", "common", "version.h")
+        if not os.path.isfile(version_path):  # releases before the openpilot/ move
+          version_path = os.path.join(basedir, "common", "version.h")
+        with open(version_path) as f:
           version = f.read().split('"')[1]
 
         commit_unix_ts = run(["git", "show", "-s", "--format=%ct", "HEAD"], basedir).rstrip()
@@ -401,10 +433,11 @@ class Updater:
       ["git", *nolfs, "reset", "--hard"],
       ["git", "clean", "-xdff"],
       ["git", "submodule", "sync"],
-      ["git", "submodule", "update", "--init", "--recursive"],
       ["git", "submodule", "foreach", "--recursive", "git", "reset", "--hard"],
     ]
     r = [run(cmd, OVERLAY_MERGED) for cmd in cmds]
+    clear_submodule_path_conflicts(OVERLAY_MERGED)
+    r.append(run(["git", "submodule", "update", "--init", "--recursive"], OVERLAY_MERGED))
     cloudlog.info("git reset success: %s", '\n'.join(r))
 
     # Only checkouts with LFS files need a client, so release updates don't depend on git-lfs
