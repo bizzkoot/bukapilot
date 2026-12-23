@@ -21,7 +21,8 @@
 This fork is designed to pair with the open-source Android companion app **[`kommuai-app`](https://github.com/bizzkoot/kommuai-app)** (Kotlin + Jetpack Compose + Material 3) over KA2's BLE Nordic UART + MessagePack bridge (`openpilot/selfdrive/appbridged/`).
 
 * **Upstream firmware** (`kommuai/bukapilot`) works out of the box with `kommuai-app` for core features (BLE connect, Drive HUD, free Malaysia OSM navigation, local phone-GPS trip logging, SD card dashcam streaming).
-* **This custom fork** (`bizzkoot/bukapilot`) exposes additional controls and BLE features (`CornerLookahead`, `DngaSteerDeltaUp`, local BLE `driveLogReq` summaries, parked update mode, and lightweight nav cues), and keeps the legacy `CemModelStop` / `CemLowSpeed` keys in the tune JSON for companion-app compatibility. `kommuai-app` auto-detects these keys over `CHANNEL_SETTINGS` and greys them out with a hint when connected to upstream firmware.
+* **This custom fork** (`bizzkoot/bukapilot`) exposes additional controls and BLE features (`CornerLookahead`, `DngaSteerDeltaUp`, local BLE `driveLogReq` summaries, parked update mode, and lightweight nav cues). `kommuai-app` auto-detects these keys over `CHANNEL_SETTINGS` and greys them out with a hint when connected to upstream firmware.
+* **CEM toggles removed on this branch** — openpilot 1.0 "Autospeed" always runs the vision/e2e speed logic (curve slowing, stops, traffic-aware speed), so legacy `CemModelStop` / `CemLowSpeed` settings are ignored and no longer advertised over `CHANNEL_SETTINGS`.
 
 ---
 
@@ -50,7 +51,7 @@ Summary of custom features ported on top of `kommuai/bukapilot:upstream/bumpbump
 * **`CornerLookahead` & `DngaSteerDeltaUp` parameters** (`548cd287f`, `206f23be0`, `6498aba15`) — registers both keys in `openpilot/common/params_keys.h`, clamps safe ranges, persists them in `ka2_lat_tune.json`, applies corner lookahead in `openpilot/selfdrive/modeld/modeld.py`, and overrides DNGA `STEER_DELTA_UP` in `opendbc_repo/opendbc/car/dnga/carcontroller.py`.
 
 ### 3. Longitudinal / CEM Toggles
-* **Independent `CemModelStop` & `CemLowSpeed` toggles** (`a229baa97`) — the tune keys remain accepted/persisted for companion-app compatibility, but openpilot 1.0 removed Conditional Experimental Mode, so no CEM logic is active on this branch.
+* **Removed on openpilot 1.0** — the old `CemModelStop` / `CemLowSpeed` conditional-experimental-mode toggles are obsolete because openpilot 1.0 Autospeed always includes model stopping, curve slowing, and traffic-aware speed. Legacy settings from older app builds are safely ignored.
 
 ### 4. Navigation (`openpilot/selfdrive/nav/`)
 * **Keep desire safety gating & cooldown** (`caf49f940`) — stricter blinker/blindspot/standstill gating, single-lane keepRight block, and keep-desire cooldown in `openpilot/selfdrive/nav/nav_desire.py`.
