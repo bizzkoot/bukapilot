@@ -5,7 +5,7 @@ from opendbc.car import Bus, create_button_events
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.byd.cam_lka.bydcan import pack_lkas_hud_status_passthrough
 from opendbc.car.interfaces import CarStateBase
-from opendbc.car.byd.values import DBC, CANBUS, HUD_MULTIPLIER, CAR, BYD_OP_LONG_PLATFORMS
+from opendbc.car.byd.values import DBC, CANBUS, HUD_MULTIPLIER, CAR, BYD_OP_LONG_PLATFORMS, BYD_SEAL6_STYLE_ACC_AVAILABLE_PLATFORMS
 
 ButtonType = car.CarState.ButtonEvent.Type
 SEALION8_MAX_WHEEL_SPEED_KPH = 300.0
@@ -180,8 +180,11 @@ class CarState(CarStateBase):
     hud_acc_on1 = bool(parser_alt.vl["ACC_HUD_ADAS"]["ACC_ON1"])
     hud_acc_ctrl = bool(parser_alt.vl["ACC_HUD_ADAS"]["ACC_CONTROLLABLE_AND_ON"])
     ret.cruiseState.available = hud_acc_on1 or hud_acc_ctrl
-    if self.CP.carFingerprint == CAR.BYD_SEAL6:
+    if self.CP.carFingerprint in BYD_SEAL6_STYLE_ACC_AVAILABLE_PLATFORMS:
       ret.cruiseState.available |= bool(parser_alt.vl["ACC_HUD_ADAS"]["ACC_ON2"])
+    if self.CP.carFingerprint == CAR.BYD_ATTO3_ULTRA:
+      cruise_state = int(parser_alt.vl["ACC_HUD_ADAS"]["CRUISE_STATE"])
+      ret.cruiseState.available |= cruise_state in (2, 3, 4, 5, 6, 7)
 
     prev_distance_val = self.distance_val
     self.distance_val = int(parser_alt.vl["ACC_HUD_ADAS"]["SET_DISTANCE"]) if self.op_long or self.is_sealion8_dmi else 1
@@ -221,7 +224,7 @@ class CarState(CarStateBase):
     if hud_clears_latch or ret.brakePressed or acc_cmd_clears_latch:
       self.is_cruise_latch = False
 
-    if self.CP.carFingerprint in (CAR.BYD_SEAL, CAR.BYD_SEALION7, CAR.BYD_SEAL6, CAR.BYD_SHARK, CAR.BYD_M6, CAR.BYD_SEALION8_DMI):
+    if self.CP.carFingerprint in (CAR.BYD_SEAL, CAR.BYD_SEALION7, CAR.BYD_SEAL6, CAR.BYD_SHARK, CAR.BYD_M6, CAR.BYD_SEALION8_DMI, CAR.BYD_ATTO3_ULTRA):
       ret.cruiseState.enabled = (cruise_state := parser_alt.vl["ACC_HUD_ADAS"]["CRUISE_STATE"]) in (3, 5, 6, 7)
       self.cruise_standstill = cruise_state in (6, 7) and ret.standstill
       self.standstill_wait = cruise_state == 7
@@ -270,7 +273,7 @@ class CarState(CarStateBase):
     if CP.enableBsm:
       signals.append(("BSM", 20))
 
-    if CP.carFingerprint in (CAR.BYD_SEAL, CAR.BYD_SEALION7, CAR.BYD_SHARK, CAR.BYD_SEALION8_DMI):
+    if CP.carFingerprint in (CAR.BYD_SEAL, CAR.BYD_SEALION7, CAR.BYD_SHARK, CAR.BYD_SEALION8_DMI, CAR.BYD_ATTO3_ULTRA):
       signals.append(("ACC_CMD", 50))
       signals.append(("ACC_HUD_ADAS", 50))
 

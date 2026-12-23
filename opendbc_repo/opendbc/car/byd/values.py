@@ -84,6 +84,18 @@ class CAR(Platforms):
     )],
     CarSpecs(mass=2090.0, wheelbase=2.72, steerRatio=16.0),
   )
+  BYD_ATTO3_ULTRA = CamLkaPlatformConfig(
+    [BYDCarDocs(
+      "BYD Atto 3 Ultra 2025-26",
+      "ALL",
+      footnotes=[Footnote.LKC_ACC_STOCK],
+      variant="Ultra",
+      kommu_supported=True,
+      **BYD_SUPPORT_COMMON_FIELDS,
+    )],
+    CarSpecs(mass=2090.0, wheelbase=2.72, steerRatio=16.0),
+  )
+
   BYD_M6 = CamLkaPlatformConfig(
     [BYDCarDocs(
       "BYD M6 2024-26",
@@ -178,6 +190,7 @@ class CAR(Platforms):
 
 PLATFORM_CAM_LKA = (
   CAR.BYD_ATTO3,
+  CAR.BYD_ATTO3_ULTRA,
   CAR.BYD_M6,
   CAR.BYD_SEAL,
   CAR.BYD_SEALION7,
@@ -202,6 +215,12 @@ BYD_OP_LONG_PLATFORMS = (
   CAR.BYD_SEAL6,
 )
 
+# Stock-ACC cam platforms that treat ACC_ON2 (and Ultra: CRUISE_STATE) as HUD available.
+BYD_SEAL6_STYLE_ACC_AVAILABLE_PLATFORMS = (
+  CAR.BYD_SEAL6,
+  CAR.BYD_ATTO3_ULTRA,
+)
+
 DBC = CAR.create_dbc_map()
 ACCEL_MULT = defaultdict(
   lambda: 1,
@@ -209,6 +228,7 @@ ACCEL_MULT = defaultdict(
     CAR.BYD_ATTO3: 26,
     CAR.BYD_M6: 26,
     CAR.BYD_SEAL: 1,
+    CAR.BYD_ATTO3_ULTRA: 1,
     CAR.BYD_SEALION7: 1,
     CAR.BYD_SEAL6: 23,
     CAR.BYD_SHARK: 1,

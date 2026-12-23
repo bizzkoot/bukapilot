@@ -71,7 +71,7 @@ class CarInterface(CarInterfaceBase):
       if candidate == CAR.BYD_SEAL6:
         ret.pcmCruise = True
         ret.enableBsm = False
-    elif candidate in (CAR.BYD_SEAL, CAR.BYD_SEALION7, CAR.BYD_SHARK):
+    elif candidate in (CAR.BYD_SEAL, CAR.BYD_SEALION7, CAR.BYD_SHARK, CAR.BYD_ATTO3_ULTRA):
       ret.steerControlType = car.CarParams.SteerControlType.angle
       ret.lateralTuning.pid.kiV, ret.lateralTuning.pid.kpV = [[0.52, 0.43, 0.32], [1.5, 1.4, 1.1]]
       ret.safetyConfigs[0].safetyParam = 2

@@ -152,7 +152,7 @@ ocp_cython_o: ocp_cython_c
 	-I $(INCLUDE_PATH)/blasfeo/include/ \
 	-I $(INCLUDE_PATH)/hpipm/include/ \
 	-I $(INCLUDE_PATH) \
-	-I /usr/local/venv/lib/python3.12/site-packages/numpy/_core/include \
+	-I /usr/local/venv/lib/python3.12/site-packages/numpy/core/include \
 	-I /usr/local/uv/python/cpython-3.12.3-linux-aarch64-gnu/include/python3.12 \
 	acados_ocp_solver_pyx.c \
 
@@ -179,7 +179,7 @@ sim_cython_o: sim_cython_c
 	-I $(INCLUDE_PATH)/blasfeo/include/ \
 	-I $(INCLUDE_PATH)/hpipm/include/ \
 	-I $(INCLUDE_PATH) \
-	-I /usr/local/venv/lib/python3.12/site-packages/numpy/_core/include \
+	-I /usr/local/venv/lib/python3.12/site-packages/numpy/core/include \
 	-I /usr/local/uv/python/cpython-3.12.3-linux-aarch64-gnu/include/python3.12 \
 	acados_sim_solver_pyx.c \
 
