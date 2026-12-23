@@ -38,3 +38,19 @@ Read-only investigation (no runtime code changed) of why the pre-1.0 KA2 camera-
 - `openpilot/system/camerad/camera/rk.cc`, `openpilot/system/camerad/isp/camera_backend.cc`
 - `openpilot/selfdrive/modeld/fill_model_msg.py`, `openpilot/selfdrive/controls/controlsd.py`
 - `upstream/pre_release_2`, `upstream/camera`, `upstream/2026-dec-nav`, `upstream/new_camera_pipeline`, `upstream/*` history
+
+## Applied changes (next test firmware)
+
+- `KA2_MODEL_X_OFFSET_PIX = 0.0` (old `-30` hack disabled by default; warp plumbing kept for A/B).
+- `apply_parallel_output_shift` now shifts lane-line lateral y (`[...,0]`), not height z.
+- modeld logs a ~10 s `modeld offset_diag` snapshot with `drive_path_offset_m`, `baseline_pix`,
+  `warp_main_pix`, `warp_extra_pix`, `calib_yaw_deg`/`pitch`/`roll`, `calib_status`, `calib_perc`,
+  `main_wide`, and `extra`.
+
+## Logs to collect after the test drive
+
+- Swaglog: `/data/log/swaglog.*` (grep `offset_diag` / `modeld DrivePathOffset`).
+- Latest route segment(s): `/data/media/0/realdata/<timestamp>--*/qlog.zst` and `rlog.zst`
+  (contain `extrinsicsCalibration.rpyCalib`, `modelV2.action.desiredCurvature`, `modelV2.position`,
+  lane lines, and `controlsState`/`carState` for lane-centering analysis).
+- Note which `DrivePathOffset` values were used and for roughly how long, and whether the road was straight.

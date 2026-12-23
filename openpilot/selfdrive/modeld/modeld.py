@@ -54,8 +54,9 @@ LONG_SMOOTH_SECONDS = 0.3
 MIN_LAT_CONTROL_SPEED = 0.3
 BIG_MODEL_TIMEOUT = 60
 
-# KA2 camera crop offset baseline (restored from the pre-1.0 modeld).
-KA2_MODEL_X_OFFSET_PIX = -30.0
+# Pre-1.0 KA2 camera crop-offset hack is disabled by default: it risks biasing
+# calibrationd yaw. Keep the constant + warp plumbing so it can be A/B tested.
+KA2_MODEL_X_OFFSET_PIX = 0.0
 DRIVE_PATH_OFFSET_LIMIT_M = 0.25
 DRIVE_PATH_OFFSET_STEP = 0.05
 DRIVE_PATH_OFFSET_REF_X_M = 20.0
@@ -84,8 +85,9 @@ def apply_parallel_output_shift(model_output: dict[str, np.ndarray], offset_m: f
     plan[:, yc] += delta
     if 'lane_lines' in model_output:
       ll = model_output['lane_lines'][0]
-      ll[1, :, 1] += delta
-      ll[2, :, 1] += delta
+      # lane_lines[..., 0] is lateral y (fill_model_msg); [..., 1] is height z.
+      ll[1, :, 0] += delta
+      ll[2, :, 0] += delta
 
 
 def read_drive_path_offset(params: Params) -> float:
@@ -459,7 +461,7 @@ def main(demo=False):
     CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
   cloudlog.info("modeld got CarParams: %s", CP.brand)
   drive_path_offset = read_drive_path_offset(params)
-  cloudlog.info("modeld DrivePathOffset: %.2f m", drive_path_offset)
+  cloudlog.info("modeld DrivePathOffset: %.2f m (KA2 baseline %.1f px)", drive_path_offset, KA2_MODEL_X_OFFSET_PIX if KA2 else 0.0)
   corner_lookahead = read_corner_lookahead()
   cloudlog.info("modeld CornerLookahead: %.2f s", corner_lookahead)
 
@@ -529,6 +531,31 @@ def main(demo=False):
         if calib_euler is not None:
           model_transform_main, model_transform_extra = build_model_transforms(
             calib_euler, calib_main_intrinsics, calib_extra_intrinsics, drive_path_offset)
+
+    if run_count % 200 == 0:
+      # ~10 s diagnostic snapshot for on-device A/B analysis (swaglog / logMessage).
+      base_x = KA2_MODEL_X_OFFSET_PIX if KA2 else 0.0
+      main_pix = base_x - drive_path_offset_pix(drive_path_offset, medmodel_fl)
+      extra_pix = base_x - drive_path_offset_pix(drive_path_offset, sbigmodel_fl)
+      calib = sm['extrinsicsCalibration'] if sm.seen['extrinsicsCalibration'] else None
+      if calib is not None and len(calib.rpyCalib) >= 3:
+        calib_roll_deg = math.degrees(float(calib.rpyCalib[0]))
+        calib_pitch_deg = math.degrees(float(calib.rpyCalib[1]))
+        calib_yaw_deg = math.degrees(float(calib.rpyCalib[2]))
+        calib_status = str(calib.calStatus)
+        calib_perc = float(calib.calPerc)
+      else:
+        calib_roll_deg = calib_pitch_deg = calib_yaw_deg = float('nan')
+        calib_status = "unseen"
+        calib_perc = -1.0
+      cloudlog.warning(
+        "modeld offset_diag drive_path_offset_m=%.2f baseline_pix=%.1f warp_main_pix=%.3f warp_extra_pix=%.3f "
+        "calib_yaw_deg=%.3f calib_pitch_deg=%.3f calib_roll_deg=%.3f calib_status=%s calib_perc=%.0f "
+        "main_wide=%d extra=%d",
+        drive_path_offset, base_x, main_pix, extra_pix,
+        calib_yaw_deg, calib_pitch_deg, calib_roll_deg, calib_status, calib_perc,
+        int(main_wide_camera), int(use_extra_client),
+      )
 
     traffic_convention = np.zeros(2)
     traffic_convention[int(is_rhd)] = 1
