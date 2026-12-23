@@ -80,6 +80,20 @@ cd "$BUILD_DIR"
 rm -f panda/board/obj/panda.bin.signed
 rm -f panda/board/obj/panda_h7.bin.signed
 
+# KA2: compile_warp.py's synthetic JIT-change check uses random projective matrices *8,
+# which clip every luma sample to the border fill on some hosts/backends. Use a small
+# non-degenerate perturbation around identity so the check validates real input changes.
+python3 - <<'WARP_PATCH'
+from pathlib import Path
+p = Path("tinygrad_repo/examples/openpilot/compile_warp.py")
+s = p.read_text()
+old = "views['M_inv'][:] = rng.standard_normal(views['M_inv'].shape)*8"
+new = "views['M_inv'][:] = np.eye(3) + rng.standard_normal(views['M_inv'].shape)*0.001"
+if old not in s:
+  raise SystemExit("Failed to patch compile_warp.py synthetic M_inv")
+p.write_text(s.replace(old, new, 1))
+WARP_PATCH
+
 VERSION=$(sed -n 's/^#define COMMA_VERSION "\(.*\)"/\1/p' openpilot/common/version.h | head -1)
 if [ -z "$VERSION" ]; then
   echo "Failed to read version from openpilot/common/version.h"
