@@ -19,7 +19,11 @@ if [[ ! -x "$PYTHON" ]]; then
   PYTHON="/usr/bin/python3"
 fi
 
-uv venv --python "$PYTHON" "${UV_VENV_CLEAR:+--clear}"
+if [[ -n "${UV_VENV_CLEAR:-}" ]]; then
+  uv venv --python "$PYTHON" --clear
+else
+  uv venv --python "$PYTHON"
+fi
 uv sync --group standalone --python .venv/bin/python
 # SConstruct imports ncurses; it is only in openpilot[tools], not standalone.
 uv pip install --python .venv/bin/python comma-deps-ncurses
