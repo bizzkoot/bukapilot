@@ -40,6 +40,7 @@ from openpilot.selfdrive.appbridged.video_scanner import (
   scan_drives,
   validate_storage,
 )
+from openpilot.selfdrive.appbridged.drive_log_summary import summarize_drive_log
 from openpilot.selfdrive.appbridged.video_thumbnail_cache import (
   _generate_thumb,
   prune_orphan_thumb_cache,
@@ -381,21 +382,23 @@ class VideoProtocolHandler:
     if disable_hotspot_on_cleanup and session.get("hotspot_started_for_transfer"):
       self._disable_transfer_hotspot(True)
 
-  def _abort_active_unlocked(self):
+  def _abort_active_unlocked(self, *, disable_hotspot_on_cleanup: bool = True):
     pending = self._pending_download
     hotspot_started = False
     if self._wifi_session:
-      self._cleanup_wifi_session_unlocked(delete_mp4=True)
+      self._cleanup_wifi_session_unlocked(delete_mp4=True, disable_hotspot_on_cleanup=disable_hotspot_on_cleanup)
     elif convert_job := self._convert_job:
       convert_job.cancel()
       self._defer_delete_mp4(pending.get("mp4") if pending else None)
       if pending:
         hotspot_started = bool(pending.get("hotspot_started_for_transfer"))
-      self._disable_transfer_hotspot(hotspot_started)
+      if disable_hotspot_on_cleanup:
+        self._disable_transfer_hotspot(hotspot_started)
     elif pending:
       self._defer_delete_mp4(pending.get("mp4"))
       hotspot_started = bool(pending.get("hotspot_started_for_transfer"))
-      self._disable_transfer_hotspot(hotspot_started)
+      if disable_hotspot_on_cleanup:
+        self._disable_transfer_hotspot(hotspot_started)
     self._convert_job = None
     self._pending_download = None
     self._hotspot_ready_sent_for = None
@@ -414,7 +417,8 @@ class VideoProtocolHandler:
       item_segment=wifi.get("segment"),
       item_camera=wifi.get("camera"),
     ):
-      self._cleanup_wifi_session_unlocked(delete_mp4=True, disable_hotspot_on_cleanup=True)
+      self._cleanup_wifi_session_unlocked(delete_mp4=True, disable_hotspot_on_cleanup=False)
+      self._slide_hotspot_warm_unlocked(time.monotonic())
       cancelled = True
     if (pending := self._pending_download) and self._matches_download(
       transfer_id=transfer_id,
@@ -808,7 +812,8 @@ class VideoProtocolHandler:
     hotspot_started = bool(session.get("hotspot_started_for_transfer"))
     self._wifi_session = None
     self._defer_delete_mp4(mp4_path)
-    self._disable_transfer_hotspot(hotspot_started)
+    if hotspot_started:
+      self._slide_hotspot_warm_unlocked(cur_time)
     self._send_error(reason)
 
   def _finish_wifi_transfer_success(self) -> None:
@@ -903,7 +908,7 @@ class VideoProtocolHandler:
     camera = str(msg.get("camera") or "")
     if self._is_busy():
       cloudlog.info("video download superseding in-flight transfer")
-      self._abort_active_unlocked()
+      self._abort_active_unlocked(disable_hotspot_on_cleanup=False)
     self._start_download(drive_id, segment, camera)
     self._try_send_hotspot_ready(time.monotonic())
 
@@ -935,6 +940,25 @@ class VideoProtocolHandler:
         cancelled = self._handle_cancel(msg)
       if cancelled:
         self._request_session_hygiene(include_scan=False)
+    elif t == MSG["DRIVE_LOG_REQ"]:
+      self._handle_drive_log_req(msg)
+
+  def _handle_drive_log_req(self, msg: dict):
+    drive_id = str(msg.get("driveId") or "").strip()
+    if not drive_id:
+      self._send({"msgType": MSG["DRIVE_LOG_RESP"], "driveId": "", "ok": False, "error": "drive_not_found"})
+      return
+    def worker():
+      try:
+        summary = summarize_drive_log(drive_id)
+      except Exception as e:
+        summary = {"driveId": drive_id, "ok": False, "error": str(e)[:80]}
+      summary["msgType"] = MSG["DRIVE_LOG_RESP"]
+      # Every other _send in this handler runs under the lock; chunk_and_send assigns message ids
+      # and writes BLE chunks in a loop, so two concurrent senders could collide on the channel.
+      with self._lock:
+        self._send(summary)
+    threading.Thread(target=worker, daemon=True).start()
 
   def _tick_hotspot_warm(self, cur_time: float) -> None:
     if self._is_busy():

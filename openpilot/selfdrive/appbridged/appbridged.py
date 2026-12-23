@@ -15,6 +15,7 @@ from openpilot.common.realtime import Ratekeeper
 from openpilot.common.constants import CV
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
 from openpilot.common.swaglog import cloudlog
+from openpilot.common.basedir import BASEDIR
 from openpilot.common.version import get_version, get_commit, terms_version, training_version
 from openpilot.common.params import Params
 from openpilot.selfdrive.nav.destination_store import (
@@ -260,6 +261,35 @@ def change_branch_and_update(target_branch):
   params.put("UpdaterTargetBranch", target_branch)
   send_update_signal("check")
 
+UPDATER_ORIGIN_REPO: str | None = None
+
+def updater_origin_repo() -> str:
+  """owner/repo currently used by updated.py (it only ever fetches the origin remote)."""
+  global UPDATER_ORIGIN_REPO
+  if UPDATER_ORIGIN_REPO is None:
+    try:
+      url = subprocess.check_output(["git", "-C", BASEDIR, "config", "--get", "remote.origin.url"],
+                                    stderr=subprocess.DEVNULL, encoding="utf8").strip()
+      m = re.search(r'github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$', url)
+      UPDATER_ORIGIN_REPO = m.group(1) if m else url
+    except Exception:
+      UPDATER_ORIGIN_REPO = ""
+  return UPDATER_ORIGIN_REPO
+
+def set_updater_remote(repo: str) -> None:
+  """Point the updater's origin remote at another GitHub repo so the app's repo choice is real."""
+  global UPDATER_ORIGIN_REPO
+  if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
+    cloudlog.error(f"setUpdaterRemote: invalid repo {repo!r}")
+    return
+  url = f"https://github.com/{repo}.git"
+  try:
+    subprocess.check_output(["git", "-C", BASEDIR, "remote", "set-url", "origin", url], stderr=subprocess.STDOUT)
+    UPDATER_ORIGIN_REPO = repo
+    cloudlog.info(f"setUpdaterRemote: origin -> {url}")
+  except Exception as e:
+    cloudlog.error(f"setUpdaterRemote failed repo={repo}: {e}")
+
 def resample(data, target=None):
   """Resamples data by a fraction of its original length."""
   # original op list length 33, target 4 to 33 for upsampling in app
@@ -316,8 +346,8 @@ def reset_calibration(state):
     params.remove("LiveDelay")
     params.put_bool("OnroadCycleRequested", True, block=False)
 
-def do_reboot(state):
-  if state == log.SelfdriveState.OpenpilotState.disabled:
+def do_reboot(state, is_offroad=False):
+  if is_offroad or state == log.SelfdriveState.OpenpilotState.disabled:
     params.put_bool("DoReboot", True, block=False)
 
 
@@ -396,6 +426,9 @@ class AppBridge:
     self.active_wlan_ssid = None
     self.wifi_connect_attempt_ssid = None
     self.wifi_connect_attempt_start_time = None
+    self._standstill_since = None
+    self._last_update_mode_touch = 0.0
+    self._update_mode_error = ""
     threading.Thread(target=self.ble.start, daemon=True).start() # Start BLE peripheral
     self.receiver = ChunkReceiver(self.ble) # Handle incoming messages in separate thread
     self.send_channel = None # Keep track of which channel to send messages
@@ -793,13 +826,31 @@ class AppBridge:
       pass
     try:
       if sm.valid.get("carState"):
-        update_visualisation_speed_fields(data, sm["carState"])
+        car_state = sm["carState"]
+        update_visualisation_speed_fields(data, car_state)
+        # Lightweight 2-way navigation cues (blinker intent, wheel speed for tunnel dead-reckoning).
+        data["bl"] = (1 if bool(car_state.leftBlinker) else 0) | (2 if bool(car_state.rightBlinker) else 0)
+        v_ego = float(car_state.vEgo)
+        if math.isfinite(v_ego) and v_ego >= 0.0:
+          data["vMps"] = v_ego
+        # Vertical slope cue from modelV2 path (positive = climbing flyover, negative = descending underpass/tunnel).
+        if (pos := data.get("p")) and isinstance(pos, dict):
+          xs, zs = pos.get("x") or (), pos.get("z") or ()
+          if len(xs) >= 2 and len(zs) >= 2:
+            dx = float(xs[-1]) - float(xs[0])
+            dz = float(zs[-1]) - float(zs[0])
+            if math.isfinite(dx) and math.isfinite(dz) and dx > 5.0:
+              data["pt"] = min(max(dz / dx, -0.25), 0.25)
     except Exception:
       pass
     if sm.valid.get('controlsState'):
       try:
         controls_state = sm['controlsState']
         steering_demand = None
+        if sm.valid.get('carState'):
+          yaw_rate = float(controls_state.curvature) * float(sm['carState'].vEgo)
+          if math.isfinite(yaw_rate):
+            data['yr'] = min(max(yaw_rate, -2.0), 2.0)
         if controls_state.lateralControlState.which() == 'angleState':
           if sm.valid.get('carState') and sm.valid.get('vehicleParameters'):
             car_state = sm['carState']
@@ -909,6 +960,39 @@ class AppBridge:
       sett[key] = safe_get(key, True)
     for key in string_keys:
       sett[key] = safe_get(key, False)
+    sett['UpdaterOriginRepo'] = updater_origin_repo()
+    try:
+      target_branch = (sett.get('UpdaterTargetBranch') or '').strip()
+      if target_branch:
+        rev = subprocess.check_output(
+          ['git', '-C', BASEDIR, 'rev-parse', '--short', f'origin/{target_branch}'],
+          stderr=subprocess.DEVNULL, timeout=1.0
+        ).decode().strip()
+        if rev:
+          sett['UpdaterAvailableCommit'] = rev
+    except Exception:
+      pass
+    try:
+      from openpilot.common.ka2_lat_tune import read_lat_tune
+      sett.update(read_lat_tune())
+    except Exception as e:
+      cloudlog.error(f"ka2_lat_tune read error: {e}")
+    try:
+      from openpilot.common.ka2_update_mode import STANDSTILL_DEBOUNCE_S, is_update_mode_active
+      sett['updateModeActive'] = is_update_mode_active(sett.get('UpdaterState'), auto_clear=False)
+      cs = self.sm['carState']
+      is_still = bool(cs.standstill and abs(cs.vEgo) < 0.1) if self.sm.alive['carState'] else False
+      sett['standstill'] = is_still
+      held_still = (self._standstill_since is not None) and ((monotonic() - self._standstill_since) >= STANDSTILL_DEBOUNCE_S)
+      sett['canEnterUpdateMode'] = bool(
+        (not is_offroad)
+        and is_still
+        and held_still
+        and state == log.SelfdriveState.OpenpilotState.disabled
+      )
+      sett['updateModeError'] = self._update_mode_error
+    except Exception as e:
+      cloudlog.error(f"ka2_update_mode status error: {e}")
     try:
       self.ble.chunk_and_send(CHANNEL_SETTINGS, msgpack.packb(sett))
     except Exception as e:
@@ -2454,24 +2538,82 @@ class AppBridge:
             features.set_features(features_to_set)
           if (apn := settings.pop('GsmApn', None)) is not None:
             self.hw_helper.update_gsm_apn(apn)
+          lat_tune_updates = {}
+          if 'CornerLookahead' in settings:
+            lat_tune_updates['CornerLookahead'] = settings.pop('CornerLookahead')
+          if 'DngaSteerDeltaUp' in settings:
+            lat_tune_updates['DngaSteerDeltaUp'] = settings.pop('DngaSteerDeltaUp')
+          if 'CemModelStop' in settings:
+            lat_tune_updates['CemModelStop'] = settings.pop('CemModelStop')
+          if 'CemLowSpeed' in settings:
+            lat_tune_updates['CemLowSpeed'] = settings.pop('CemLowSpeed')
+          if lat_tune_updates:
+            try:
+              from openpilot.common.ka2_lat_tune import write_lat_tune
+              write_lat_tune(lat_tune_updates)
+            except Exception as e:
+              cloudlog.error(f"ka2_lat_tune write error: {e}")
           # Put string setting if not one of the above keys, ensure above keys are popped so they will not be set below
           safe_put_all(settings)
         case 'resetCalibration':
           reset_calibration(state)
         case 'reboot':
-          do_reboot(state)
+          do_reboot(state, is_offroad=is_offroad)
+        case 'enterUpdateMode':
+          try:
+            from openpilot.common.ka2_update_mode import STANDSTILL_DEBOUNCE_S, enter_update_mode
+            if settings.get('source') != 'kommuai-app' or not bool(settings.get('confirm')):
+              self._update_mode_error = "Update Mode requires confirmation from the companion app."
+            elif is_offroad:
+              self._update_mode_error = ""
+            elif state != log.SelfdriveState.OpenpilotState.disabled:
+              self._update_mode_error = "Disengage driving assistance before entering Update Mode."
+            else:
+              cs = self.sm['carState']
+              is_still = bool(self.sm.alive['carState'] and cs.standstill and abs(cs.vEgo) < 0.1)
+              held_still = (self._standstill_since is not None) and ((cur_time - self._standstill_since) >= STANDSTILL_DEBOUNCE_S)
+              if not is_still or not held_still:
+                self._update_mode_error = "Bring the vehicle to a full stop for at least 2 seconds first."
+              else:
+                enter_update_mode(source='kommuai-app')
+                self._update_mode_error = ""
+                cloudlog.info("appbridged: entered parked update mode")
+          except Exception as e:
+            self._update_mode_error = f"Failed to enter Update Mode: {e}"
+            cloudlog.error(f"enterUpdateMode error: {e}")
+        case 'exitUpdateMode':
+          try:
+            from openpilot.common.ka2_update_mode import clear_update_mode, is_updater_busy
+            if is_updater_busy(params.get("UpdaterState")):
+              self._update_mode_error = "Updater is busy — wait until it finishes before exiting."
+            else:
+              clear_update_mode()
+              self._update_mode_error = ""
+              cloudlog.info("appbridged: exited parked update mode")
+          except Exception as e:
+            self._update_mode_error = f"Failed to exit Update Mode: {e}"
+            cloudlog.error(f"exitUpdateMode error: {e}")
+        case 'updateModeHeartbeat':
+          try:
+            from openpilot.common.ka2_update_mode import touch_update_mode
+            touch_update_mode()
+          except Exception:
+            pass
         case 'tncAccepted':
           params.put("HasAcceptedTerms", terms_version, block=False)
           params.put("CompletedTrainingVersion", training_version, block=False)
         case 'changeTargetBranch':
           if targetBranch := settings.get('targetBranch'):
             threading.Thread(target=change_branch_and_update, args=(targetBranch,)).start()
+        case 'setUpdaterRemote':
+          if repo := settings.get('repo'):
+            set_updater_remote(repo)
         case 'update':
           match settings.get('action'):
             case 'check':
               send_update_signal("check")
             case 'install':
-              do_reboot(state)
+              do_reboot(state, is_offroad=is_offroad)
             case 'fetch':
               send_update_signal("fetch")
         case 'ssh':
@@ -2633,6 +2775,20 @@ class AppBridge:
       if self.ble.connected: # Only receive/send if connected
         is_offroad = None # Always get latest is_offroad
         state = None
+        # Track debounced standstill while onroad and refresh Update Mode heartbeat while connected
+        try:
+          cs = self.sm['carState']
+          if self.sm.alive['carState'] and cs.standstill and abs(cs.vEgo) < 0.1:
+            if self._standstill_since is None:
+              self._standstill_since = cur_time
+          else:
+            self._standstill_since = None
+          if cur_time - self._last_update_mode_touch >= 10.0:
+            self._last_update_mode_touch = cur_time
+            from openpilot.common.ka2_update_mode import touch_update_mode
+            touch_update_mode()
+        except Exception:
+          pass
         # Apply any newly received message before sending
         while (msg := self.receiver.get_message()) is not None:
           if not (res := self.handle_send_channel(msg)):
