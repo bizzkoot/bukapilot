@@ -1,115 +1,88 @@
-<div align="center" style="text-align: center;">
-
-<h1>openpilot</h1>
-
-<p>
-  <b>openpilot is an operating system for robotics.</b>
-  <br>
-  Currently, it upgrades the driver assistance system in 325+ supported cars.
-</p>
-
-<h3>
-  <a href="https://docs.comma.ai">Docs</a>
-  <span> · </span>
-  <a href="https://docs.comma.ai/contributing/roadmap/">Roadmap</a>
-  <span> · </span>
-  <a href="https://github.com/commaai/openpilot/blob/master/docs/CONTRIBUTING.md">Contribute</a>
-  <span> · </span>
-  <a href="https://discord.comma.ai">Community</a>
-  <span> · </span>
-  <a href="https://comma.ai/shop">Try it on a comma four</a>
-</h3>
-
-Quick start: `bash <(curl -fsSL openpilot.comma.ai)`
-
-[![openpilot tests](https://github.com/commaai/openpilot/actions/workflows/tests.yaml/badge.svg)](https://github.com/commaai/openpilot/actions/workflows/tests.yaml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![X Follow](https://img.shields.io/twitter/follow/comma_ai)](https://x.com/comma_ai)
-[![Discord](https://img.shields.io/discord/469524606043160576)](https://discord.comma.ai)
-
+<div align="center">
+  <h1>bukapilot (Custom KA2 Fork)</h1>
+  <p>Custom community fork of <strong><code>kommuai/bukapilot</code></strong> for <strong>KommuAssist 2 (KA2)</strong> (Rockchip RK3588, AGNOS <code>12.0.1</code>), tuned primarily for <strong>DNGA / Perodua Alza (2022–26)</strong>.</p>
+  <p>
+    <a href="https://github.com/kommuai/bukapilot">Upstream (<code>kommuai/bukapilot</code>)</a>
+    <span> · </span>
+    <a href="https://github.com/commaai/openpilot">openpilot</a>
+    <span> · </span>
+    <a href="AGENTS.md">Build &amp; Safety Guide (<code>AGENTS.md</code>)</a>
+    <span> · </span>
+    <a href="LICENSE">MIT License</a>
+  </p>
 </div>
 
-<table>
-  <tr>
-    <td><a href="https://youtu.be/NmBfgOanCyk" title="Video By Greer Viau"><img src="https://github.com/commaai/openpilot/assets/8762862/2f7112ae-f748-4f39-b617-fabd689c3772"></a></td>
-    <td><a href="https://youtu.be/VHKyqZ7t8Gw" title="Video By Logan LeGrand"><img src="https://github.com/commaai/openpilot/assets/8762862/92351544-2833-40d7-9e0b-7ef7ae37ec4c"></a></td>
-    <td><a href="https://youtu.be/SUIZYzxtMQs" title="A drive to Taco Bell"><img src="https://github.com/commaai/openpilot/assets/8762862/05ceefc5-2628-439c-a9b2-89ce77dc6f63"></a></td>
-  </tr>
-</table>
+> **Credits & Acknowledgements:** Huge thanks to **comma.ai** for `openpilot` and the **Kommu** team for KommuAssist 2 hardware, `bukapilot` firmware, and the official KommuAI companion app. This repository is an independent community fork — **not** an official Kommu product.
 
+---
 
-## Using openpilot in a car
+## Companion App Compatibility (`kommuai-app`)
 
-To use openpilot in a car, you need four things:
-1. **Supported Device:** a comma four, available at [comma.ai/shop/comma-four](https://comma.ai/shop/comma-four).
-2. **Software:** The setup procedure for the comma four allows users to enter a URL for custom software. Use the URL `openpilot.comma.ai` to install the release version.
-3. **Supported Car:** Ensure that you have one of [the 325+ supported cars](docs/CARS.md).
-4. **Car Harness:** You will also need a [car harness](https://comma.ai/shop/car-harness) to connect your comma four to your car.
+This fork is designed to pair with the open-source Android companion app **[`kommuai-app`](https://github.com/bizzkoot/kommuai-app)** (Kotlin + Jetpack Compose + Material 3) over KA2's BLE Nordic UART + MessagePack bridge (`openpilot/selfdrive/appbridged/`).
 
-We have detailed instructions for [how to install the harness and device in a car](https://comma.ai/setup). Note that it's possible to run openpilot on [other hardware](https://blog.comma.ai/self-driving-car-for-free/), although it's not plug-and-play.
+* **Upstream firmware** (`kommuai/bukapilot`) works out of the box with `kommuai-app` for core features (BLE connect, Drive HUD, free Malaysia OSM navigation, local phone-GPS trip logging, SD card dashcam streaming).
+* **This custom fork** (`bizzkoot/bukapilot`) exposes additional controls and BLE features (`CornerLookahead`, `DngaSteerDeltaUp`, local BLE `driveLogReq` summaries, parked update mode, and lightweight nav cues), and keeps the legacy `CemModelStop` / `CemLowSpeed` keys in the tune JSON for companion-app compatibility. `kommuai-app` auto-detects these keys over `CHANNEL_SETTINGS` and greys them out with a hint when connected to upstream firmware.
 
+---
 
-### Branches
+## Branches
 
-Running `master` and other branches directly is supported, but it's recommended to run one of the following prebuilt branches:
+| Branch | Base | Status / Notes |
+| --- | --- | --- |
+| `op10_pre_release_2` | `upstream/bumpbump` (openpilot 1.0 integration) | **Active custom branch** — openpilot 1.0 layout (`openpilot/` package + pinned submodules) with all DNGA/Alza, nav, BLE, updater, lateral-tune, and power-management additions below. |
+| `pre_release_2` | `upstream/pre_release_2` (`v10.1.2`) | Previous custom branch on the pre-openpilot-1.0 layout. |
+| `release_2` | `upstream/release_2` (`v10.1.1`) | Stable baseline branch. |
 
-| comma four branch      | comma 3X branch        | URL                                    | description                                                                         |
-|------------------------|------------------------|----------------------------------------|-------------------------------------------------------------------------------------|
-| `release-mici`         | `release-tizi`         | openpilot.comma.ai                     | This is openpilot's release branch.                                                 |
-| `release-mici-staging` | `release-tizi-staging` | openpilot-test.comma.ai                | This is the staging branch for releases. Use it to get new releases slightly early. |
-| `nightly`              | `nightly`              | openpilot-nightly.comma.ai             | This is the bleeding edge development branch. Do not expect this to be stable.      |
-| `nightly-dev`          | `nightly-dev`          | installer.comma.ai/commaai/nightly-dev | Same as nightly, but includes experimental development features for some cars.      |
+---
 
-For [chestnut](https://comma.ai/shop/chestnut), use the following installer URLs:
+## Custom features on `op10_pre_release_2`
 
-| branch                       | URL                                                        | description                                                                         |
-|------------------------------|------------------------------------------------------------|-------------------------------------------------------------------------------------|
-| `nightly-chestnut`           | installer.comma.ai/commaai/nightly-chestnut                | This is the bleeding edge development branch. Do not expect this to be stable.      |
-| `nightly-chestnut-dev`       | installer.comma.ai/commaai/nightly-chestnut-dev            | Same as nightly, but includes experimental development features for some cars.      |
+Summary of custom features ported on top of `kommuai/bukapilot:upstream/bumpbump` (openpilot 1.0.1):
 
-## To start developing openpilot
+### 1. App Bridge, BLE & Dashcam (`openpilot/selfdrive/appbridged/`)
+* **Hotspot keep-warm across clip switches** (`c78b54c48`) — keeps KA2's Wi-Fi hotspot active when switching dashcam MP4 clips in `kommuai-app`.
+* **Lightweight navigation cues** (`a8b2c4522`) — streams compact maneuver cues over BLE for the Drive HUD banner.
+* **BLE drive log summaries & device-GPS nav fallback** (`c1b5c4816`) — adds `driveLogReq` / `driveLogResp` `qlog` summary sync over BLE and falls back to device GPS when needed.
+* **Updater remote & commit visibility** (`f8beb2160`, `7fa8526f7`) — allows `kommuai-app` to query the available commit on the target branch and repoint the updater `origin` remote.
 
-openpilot is developed by [comma](https://comma.ai/) and by users like you. We welcome both pull requests and issues on [GitHub](https://github.com/commaai/openpilot).
+### 2. Lateral Control & DNGA Tuning (`openpilot/common/ka2_lat_tune.py`, `opendbc_repo/opendbc/car/dnga/`)
+* **Lateral feedforward clipping** (`01a6c7cb1`) — clips DNGA lateral feedforward in `openpilot/selfdrive/controls/lib/latcontrol_pid.py` to the normalized torque range.
+* **`CornerLookahead` & `DngaSteerDeltaUp` parameters** (`548cd287f`, `206f23be0`, `6498aba15`) — registers both keys in `openpilot/common/params_keys.h`, clamps safe ranges, persists them in `ka2_lat_tune.json`, applies corner lookahead in `openpilot/selfdrive/modeld/modeld.py`, and overrides DNGA `STEER_DELTA_UP` in `opendbc_repo/opendbc/car/dnga/carcontroller.py`.
 
-* Join the [community Discord](https://discord.comma.ai)
-* Check out [the contributing docs](docs/CONTRIBUTING.md)
-* Check out the [openpilot tools](tools/)
-* Code documentation lives at [docs.comma.ai](https://docs.comma.ai)
-* Information about running openpilot lives on the [community wiki](https://github.com/commaai/openpilot/wiki)
+### 3. Longitudinal / CEM Toggles
+* **Independent `CemModelStop` & `CemLowSpeed` toggles** (`a229baa97`) — the tune keys remain accepted/persisted for companion-app compatibility, but openpilot 1.0 removed Conditional Experimental Mode, so no CEM logic is active on this branch.
 
-Want to get paid to work on openpilot? [comma is hiring](https://comma.ai/jobs#open-positions) and offers lots of [bounties](https://comma.ai/bounties) for external contributors.
+### 4. Navigation (`openpilot/selfdrive/nav/`)
+* **Keep desire safety gating & cooldown** (`caf49f940`) — stricter blinker/blindspot/standstill gating, single-lane keepRight block, and keep-desire cooldown in `openpilot/selfdrive/nav/nav_desire.py`.
+* **Device-GPS nav fallback** (`c1b5c4816`) — falls back to KA2 GPS when the phone match goes quiet, with policy/tests in `openpilot/selfdrive/nav/navigationd_policy.py`.
 
-## Safety and Testing
+### 5. Parked Update Mode & Power Management (`openpilot/common/ka2_update_mode.py`, `openpilot/system/`)
+* **Parked update mode** (`42cdfa6b0`) — adds standstill and TTL guards for safe updates while parked (`openpilot/system/manager/manager.py` forces offroad while active).
+* **KA2 offroad shutdown tuning** (`9d8a41392`) — adjusts `openpilot/system/hardware/power_monitoring.py` / `hardwared.py` to a **12.2V** battery cutoff, **5-minute** timeout, and holds shutdown during active SSH sessions or uploads.
 
-* openpilot observes [ISO26262](https://en.wikipedia.org/wiki/ISO_26262) guidelines, see [SAFETY.md](docs/SAFETY.md) for more details.
-* openpilot has software-in-the-loop [tests](.github/workflows/tests.yaml) that run on every commit.
-* The code enforcing the safety model is written in C, see [opendbc](https://github.com/commaai/opendbc#code-rigor) and [panda](https://github.com/commaai/panda#code-rigor) code rigor for more details.
-* opendbc has software-in-the-loop [safety tests](https://github.com/commaai/opendbc/tree/master/opendbc/safety/tests) for every supported car.
-* Internally, we have a hardware-in-the-loop [test suite](alfred.toml) that builds and tests openpilot on device.
-* panda has additional hardware-in-the-loop [tests](https://github.com/commaai/panda/tree/master/tests/hitl).
-* We run the latest openpilot in a testing closet containing 10 comma devices continuously replaying routes.
+### 6. Device Documentation
+* Local `AGENTS.md` keeps the KA2 build, safety, hardware, and Perodua Alza tuning notes (not tracked in Git).
+
+> **Note:** openpilot 1.0 moved the core Python package under `openpilot/` and tracks `msgq_repo`, `opendbc_repo`, `panda`, `rednose_repo`, `teleoprtc_repo`, and `tinygrad_repo` as pinned submodules. Native/Cython artifacts are compiled on-device for `aarch64` AGNOS `12.0.1`.
+
+---
+
+## Building & Deploying on KA2
+
+See **[`AGENTS.md`](AGENTS.md)** for full hardware specs, safety rules, and recovery procedures.
+
+* **Python-only changes:** Sync to `/data/openpilot` on KA2 and restart the service (`sudo systemctl restart kommu`).
+* **C/C++, Cython, or `cereal` changes:** Remove `/data/openpilot/prebuilt` and run `cd /data/openpilot/system/manager && ./build.py` (or reboot) to recompile natively on the KA2.
+* **Safety:** Never modify `panda/` safety code or `opendbc_repo/` CAN limits without running safety tests and bench-testing first.
+
+---
 
 <details>
-<summary>MIT Licensed</summary>
+<summary><b>MIT License &amp; Disclaimer</b></summary>
 
-openpilot is released under the MIT license. Some parts of the software are released under other licenses as specified.
-
-Any user of this software shall indemnify and hold harmless Comma.ai, Inc. and its directors, officers, employees, agents, stockholders, affiliates, subcontractors and customers from and against all allegations, claims, actions, suits, demands, damages, liabilities, obligations, losses, settlements, judgments, costs and expenses (including without limitation attorneys’ fees and costs) which arise out of, relate to or result from any use of this software by user.
+openpilot and bukapilot are released under the [MIT License](LICENSE). Some parts of the software are released under other licenses as specified.
 
 **THIS IS ALPHA QUALITY SOFTWARE FOR RESEARCH PURPOSES ONLY. THIS IS NOT A PRODUCT.
 YOU ARE RESPONSIBLE FOR COMPLYING WITH LOCAL LAWS AND REGULATIONS.
 NO WARRANTY EXPRESSED OR IMPLIED.**
-</details>
-
-<details>
-<summary>User Data and comma Account</summary>
-
-By default, openpilot uploads driving data to our servers. You can also access your data through [comma connect](https://connect.comma.ai/). We use your data to train better models and improve openpilot for everyone.
-
-openpilot is open source software, and users can disable data collection if they wish.
-
-openpilot logs the road-facing cameras, CAN, GPS, IMU, magnetometer, thermal sensors, crashes, and operating system logs.
-The driver-facing camera and microphone are only logged if you explicitly opt-in in settings.
-
-By using openpilot, you agree to [our Privacy Policy](https://comma.ai/privacy). You understand that use of this software or its related services will generate certain types of user data, which may be logged and stored at the sole discretion of comma. By accepting this agreement, you grant an irrevocable, perpetual, worldwide right to comma for the use of this data.
 </details>
