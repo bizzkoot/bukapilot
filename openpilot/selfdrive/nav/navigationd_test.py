@@ -1,6 +1,7 @@
 import unittest
 
 from openpilot.selfdrive.nav.navigationd_policy import (
+  PHONE_MATCH_STALE_SECONDS, device_gps_fallback_ready,
   has_persistent_nav_stops, route_failure_retry_ready,
   same_route_reroute_blocked, nav_location_sources_match,
 )
@@ -52,6 +53,23 @@ class NavigationRecoveryTest(unittest.TestCase):
 
     moved = type('Position', (), {'distance_to': lambda self, other: 50.0})()
     self.assertFalse(same_route_reroute_blocked(100.0, 200.0, moved, accepted))
+
+  def test_device_gps_fallback_only_after_phone_goes_quiet(self):
+    # fresh phone match -> stay on the phone
+    self.assertFalse(device_gps_fallback_ready('phone', 1.0, True))
+    self.assertFalse(device_gps_fallback_ready('phone', PHONE_MATCH_STALE_SECONDS - 0.5, True))
+    # phone silent past the stale window -> navigate on the device's own GPS
+    self.assertTrue(device_gps_fallback_ready('phone', PHONE_MATCH_STALE_SECONDS, True))
+    self.assertTrue(device_gps_fallback_ready('combined', 30.0, True))
+    # never had a phone match since boot, but the device has a fix
+    self.assertTrue(device_gps_fallback_ready('phone', None, True))
+    # no device fix -> nothing to fall back to
+    self.assertFalse(device_gps_fallback_ready('phone', 30.0, False))
+    # 'device' never receives a phone match (appbridged only accepts phone-sourced ones), so the
+    # "Use KA2 GPS" source must guide on the device's GPS instead of stalling at waiting_for_gps
+    self.assertTrue(device_gps_fallback_ready('device', None, True))
+    self.assertFalse(device_gps_fallback_ready('device', 30.0, False))
+    self.assertFalse(device_gps_fallback_ready(None, 30.0, True))
 
 
 if __name__ == '__main__':
