@@ -320,7 +320,12 @@ def safe_get(key, is_bool=False):
   try:
     if is_bool:
       return params.get_bool(key)
-    return (v.isoformat() if isinstance((v := params.get(key)), datetime.datetime) else str(v or ""))
+    v = params.get(key)
+    if v is None:
+      return ""
+    if isinstance(v, datetime.datetime):
+      return v.isoformat()
+    return str(v)
   except Exception:
     return False if is_bool else ""
 
