@@ -56,6 +56,11 @@ def _ensure_ka2_firmware_built():
   if current_version == expected_version:
     if config is None or (config.get("version") == expected_version and config.get("ka2_ldo") is True):
       return
+  # Release trees amend the commit after building the panda images, so the baked git hash no
+  # longer matches HEAD; trust the stamped build when the tree is marked prebuilt.
+  if (os.path.isfile(os.path.join(BASEDIR, "prebuilt")) and current_version
+      and config is not None and config.get("version") == current_version and config.get("ka2_ldo") is True):
+    return
 
   scons = os.path.join(BASEDIR, ".venv", "bin", "scons")
   if not os.path.isfile(scons):
