@@ -228,6 +228,9 @@ def finalize_update() -> None:
     cloudlog.exception(f"Failed git cleanup, took {time.monotonic() - t:.3f} s")
 
   set_consistent_flag(True)
+  # Refresh the basedir canary so earlier benign .git/config writes during a long
+  # fetch/check do not make launch_chffrplus.sh skip this finalized update.
+  OVERLAY_INIT.touch()
   cloudlog.info("done finalizing overlay")
 
 

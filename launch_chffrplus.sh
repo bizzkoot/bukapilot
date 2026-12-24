@@ -63,7 +63,8 @@ function launch {
   # 2. The FINALIZED consistent file has to exist, indicating there's an update
   #    that completed successfully and synced to disk.
   if [ -f "${DIR}/.overlay_init" ]; then
-    find "${DIR}/.git" -newer "${DIR}/.overlay_init" | grep -q '.' 2> /dev/null
+    # Ignore benign .git/config rewrites (e.g. app setting the updater origin remote)
+    find "${DIR}/.git" -newer "${DIR}/.overlay_init" -not -path "${DIR}/.git/config" -not -path "${DIR}/.git/config.lock" | grep -q '.' 2> /dev/null
     if [ $? -eq 0 ]; then
       echo "${DIR} has been modified, skipping overlay update installation"
     else
