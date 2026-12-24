@@ -17,7 +17,7 @@ from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.version import get_version, get_commit, terms_version, training_version
-from openpilot.common.params import Params
+from openpilot.common.params import Params, ParamKeyType
 from openpilot.selfdrive.nav.destination_store import (
   NAV_LAST_OPERATION_KEY, NAV_ROUTE_FAILURE_KEY, NAV_ROUTE_REQUEST_KEY,
   NAV_SESSION_ID_KEY, NAV_STATUS_KEY, apply_stop_operation, nav_stop_list_lock,
@@ -324,12 +324,25 @@ def safe_get(key, is_bool=False):
   except Exception:
     return False if is_bool else ""
 
+def _as_bool(value) -> bool:
+  if isinstance(value, bool):
+    return value
+  return str(value).strip().lower() in ("1", "true", "yes", "on")
+
 def safe_put_all(settings_to_put, is_bool=False):
-  """Safely store multiple parameters."""
+  """Safely store multiple parameters, matching each key's declared type."""
   for param_key, value in settings_to_put.items():
     try:
       if is_bool:
-        params.put_bool(param_key, value, block=False)
+        params.put_bool(param_key, _as_bool(value), block=False)
+        continue
+      key_type = params.get_type(param_key)
+      if key_type == ParamKeyType.BOOL:
+        params.put_bool(param_key, _as_bool(value), block=False)
+      elif key_type == ParamKeyType.INT:
+        params.put(param_key, int(value), block=False)
+      elif key_type == ParamKeyType.FLOAT:
+        params.put(param_key, float(value), block=False)
       else:
         params.put(param_key, str(value).strip(), block=False)
     except Exception as e:
@@ -2544,7 +2557,7 @@ class AppBridge:
             try:
               lp = int(raw_lp)
               if 0 <= lp <= 2:
-                safe_put_all({'LongitudinalPersonality': str(lp)})
+                safe_put_all({'LongitudinalPersonality': lp})
             except (TypeError, ValueError):
               cloudlog.warning(f"appbridged rejected invalid LongitudinalPersonality={raw_lp!r}")
           if 'InitialCruiseSpeedKph' in settings:
@@ -2552,7 +2565,7 @@ class AppBridge:
             try:
               ic = int(raw_ic)
               if 20 <= ic <= 130:
-                safe_put_all({'InitialCruiseSpeedKph': str(ic)})
+                safe_put_all({'InitialCruiseSpeedKph': ic})
             except (TypeError, ValueError):
               cloudlog.warning(f"appbridged rejected invalid InitialCruiseSpeedKph={raw_ic!r}")
           if 'CurveSpeedMaxLatAccel' in settings:
