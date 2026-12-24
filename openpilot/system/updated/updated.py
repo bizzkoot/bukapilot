@@ -232,15 +232,7 @@ def finalize_update() -> None:
 
 
 def handle_agnos_update() -> None:
-  if KA2:
-    from openpilot.common.hardware.ka2.agnos import flash_agnos_update, get_target_slot_number
-    manifest = "openpilot/common/hardware/ka2/agnos.json"
-    platform_name = "KA2 AGNOS"
-  else:
-    from openpilot.common.hardware.comma.agnos import flash_agnos_update, get_target_slot_number
-    manifest = "openpilot/common/hardware/comma/agnos.json"
-    platform_name = "AGNOS"
-
+  platform_name = "KA2 AGNOS" if KA2 else "AGNOS"
   cur_version = HARDWARE.get_os_version()
   updated_version = run(["bash", "-c", r"unset AGNOS_VERSION && source launch_env.sh && \
                           echo -n $AGNOS_VERSION"], OVERLAY_MERGED).strip()
@@ -248,6 +240,13 @@ def handle_agnos_update() -> None:
   cloudlog.info(f"{platform_name} version check: {cur_version} vs {updated_version}")
   if cur_version == updated_version:
     return
+
+  if KA2:
+    from openpilot.common.hardware.ka2.agnos import flash_agnos_update, get_target_slot_number
+    manifest = "openpilot/common/hardware/ka2/agnos.json"
+  else:
+    from openpilot.common.hardware.comma.agnos import flash_agnos_update, get_target_slot_number
+    manifest = "openpilot/common/hardware/comma/agnos.json"
 
   # prevent an openpilot getting swapped in with a mismatched or partially downloaded agnos
   set_consistent_flag(False)

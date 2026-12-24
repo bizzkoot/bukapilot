@@ -11,7 +11,10 @@ from typing import Callable
 
 import requests
 
-import openpilot.system.updated.casync.casync as casync
+try:
+  import openpilot.system.updated.casync.casync as casync
+except ModuleNotFoundError:
+  casync = None
 
 SPARSE_CHUNK_FMT = struct.Struct('H2xI4x')
 CAIBX_URL = "https://commadist.azureedge.net/agnosupdate/"
