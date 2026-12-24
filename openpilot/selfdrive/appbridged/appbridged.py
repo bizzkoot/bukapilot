@@ -948,12 +948,17 @@ class AppBridge:
     bool_keys = {
       'OpenpilotEnabledToggle', 'QuietMode', 'IsAlcEnabled', 'IsLdwEnabled',
       'SshEnabled', 'RecordFront', 'UpdateAvailable',
-      'UpdaterFetchAvailable'
+      'UpdaterFetchAvailable',
+      'DisengageOnAccelerator', 'AlwaysOnDM', 'AlwaysOnDMLock',
+      'RecordAudio', 'ShowDebugInfo', 'NavigationEnabled',
+      'CurveSpeedControllerEnabled',
     }
     string_keys = {
       'FeaturesPackage', 'CarName', 'UpdaterTargetBranch',
       'UpdaterState', 'UpdateFailedCount', 'LastUpdateTime',
-      'GithubUsername', 'GsmApn', 'DrivePathOffset'
+      'GithubUsername', 'GsmApn', 'DrivePathOffset',
+      'LongitudinalPersonality', 'InitialCruiseSpeedKph',
+      'CurveSpeedMaxLatAccel',
     }
 
     for key in bool_keys:
@@ -2530,8 +2535,35 @@ class AppBridge:
       msg_type = settings.pop('msgType', None)
       match msg_type:
         case 'saveToggle':
+          settings.pop('AlwaysOnDMLock', None)
           safe_put_all(settings, True)
         case 'saveConfig':
+          settings.pop('AlwaysOnDMLock', None)
+          if 'LongitudinalPersonality' in settings:
+            raw_lp = settings.pop('LongitudinalPersonality')
+            try:
+              lp = int(raw_lp)
+              if 0 <= lp <= 2:
+                safe_put_all({'LongitudinalPersonality': str(lp)})
+            except (TypeError, ValueError):
+              cloudlog.warning(f"appbridged rejected invalid LongitudinalPersonality={raw_lp!r}")
+          if 'InitialCruiseSpeedKph' in settings:
+            raw_ic = settings.pop('InitialCruiseSpeedKph')
+            try:
+              ic = int(raw_ic)
+              if 20 <= ic <= 130:
+                safe_put_all({'InitialCruiseSpeedKph': str(ic)})
+            except (TypeError, ValueError):
+              cloudlog.warning(f"appbridged rejected invalid InitialCruiseSpeedKph={raw_ic!r}")
+          if 'CurveSpeedMaxLatAccel' in settings:
+            raw_lat = settings.pop('CurveSpeedMaxLatAccel')
+            try:
+              lat = float(raw_lat)
+              if math.isfinite(lat):
+                lat = max(1.2, min(2.5, lat))
+                safe_put_all({'CurveSpeedMaxLatAccel': f"{lat:.1f}"})
+            except (TypeError, ValueError):
+              cloudlog.warning(f"appbridged rejected invalid CurveSpeedMaxLatAccel={raw_lat!r}")
           if (car_name := settings.pop('CarName', None)) is not None:
             safe_put_all({"CarName": car_name})
           if (features_to_set := settings.pop('FeaturesPackage', None)) is not None:

@@ -7,8 +7,9 @@ from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
+from openpilot.common.params import Params
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
-from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed, CurveSpeedController, LOOKAHEAD_TIME, clamp_max_lat_accel
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
@@ -40,6 +41,8 @@ class LongitudinalPlanner:
     self.dt = dt
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
+    self.csc = CurveSpeedController(dt)
+    self.params = Params()
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -57,6 +60,30 @@ class LongitudinalPlanner:
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
     if self.CP.openpilotLongitudinalControl:
       v_cruise = nav_turn_speed_ceiling(v_cruise, float(getattr(self.CP, "minSteerSpeed", 0.0) or 0.0))
+    csc_enabled = self.params.get_bool('CurveSpeedControllerEnabled')
+    if csc_enabled and self.CP.openpilotLongitudinalControl:
+      model = sm['modelV2']
+      peak_curv = 0.0
+      for t, v, yaw_rate in zip(model.position.t, model.velocity.x, model.orientationRate.z, strict=False):
+        if t < LOOKAHEAD_TIME and v > 1.0:
+          peak_curv = max(peak_curv, abs(yaw_rate / v))
+      meta = getattr(model, 'meta', None)
+      desire = getattr(meta, 'desire', None)
+      desire_active = desire is not None and str(desire) != 'none'
+      cs = sm['carState']
+      blinker_active = bool(cs.leftBlinker or cs.rightBlinker)
+      v_cruise = self.csc.update(
+        peak_curv,
+        v_ego,
+        v_cruise,
+        desire_active=desire_active,
+        blinker_active=blinker_active,
+        enabled=True,
+        max_lat_accel=clamp_max_lat_accel(self.params.get('CurveSpeedMaxLatAccel')),
+      )
+    else:
+      self.csc.reset()
+
     a_cruise_min = A_CRUISE_MIN
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0
@@ -76,6 +103,7 @@ class LongitudinalPlanner:
       self.a_cruise = self.output_a_target
       self.accel_boost.reset()
       self.curve_speed.reset()
+      self.csc.reset()
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
