@@ -523,6 +523,22 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       Priority.LOW, VisualAlert.ldw, AudibleAlert.prompt, 3.),
   },
 
+  EventName.greenLightAlert: {
+    ET.PERMANENT: Alert(
+      "Green Light",
+      "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.preAlert, 1.5),
+  },
+
+  EventName.leadDepartingAlert: {
+    ET.PERMANENT: Alert(
+      "Lead Vehicle Moving",
+      "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.preAlert, 1.5),
+  },
+
   # ********** events only containing alerts that display while engaged **********
 
   EventName.steerTempUnavailableSilent: {

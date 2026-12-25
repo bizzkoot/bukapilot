@@ -6,7 +6,13 @@ TUNE_PATH = "/data/params/ka2_lat_tune.json"
 ALLOWED_LOOKAHEAD = (0.0, 0.1, 0.2, 0.3)
 ALLOWED_DELTA_UP = (3, 4, 5, 6)
 
+# KA2 fork settings that must not need a params registry rebuild live here too.
+BOOL_KEYS = ("GreenLightAlert", "LeadDepartingAlert")
 
+
+
+def clamp_bool(raw) -> str:
+  return "0" if str(raw).strip().lower() in ("0", "false", "off", "") else "1"
 
 def clamp_lookahead(raw) -> str:
   try:
@@ -35,10 +41,13 @@ def read_lat_tune() -> dict[str, str]:
         data = loaded
   except Exception:
     pass
-  return {
+  out = {
     "CornerLookahead": clamp_lookahead(data.get("CornerLookahead", "0.0")),
     "DngaSteerDeltaUp": clamp_delta_up(data.get("DngaSteerDeltaUp", "3")),
   }
+  for key in BOOL_KEYS:
+    out[key] = clamp_bool(data.get(key, "1"))
+  return out
 
 
 def write_lat_tune(updates: dict) -> dict[str, str]:
@@ -47,6 +56,9 @@ def write_lat_tune(updates: dict) -> dict[str, str]:
     current["CornerLookahead"] = clamp_lookahead(updates["CornerLookahead"])
   if "DngaSteerDeltaUp" in updates and updates["DngaSteerDeltaUp"] is not None:
     current["DngaSteerDeltaUp"] = clamp_delta_up(updates["DngaSteerDeltaUp"])
+  for key in BOOL_KEYS:
+    if key in updates and updates[key] is not None:
+      current[key] = clamp_bool(updates[key])
 
   parent = os.path.dirname(TUNE_PATH)
   os.makedirs(parent, exist_ok=True)

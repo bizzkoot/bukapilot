@@ -21,6 +21,8 @@ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
 from openpilot.selfdrive.controls.lib.alc_helper import ALCHelper
+from openpilot.selfdrive.controls.lib.standstill_alerts import StandstillAlerts
+from openpilot.common.ka2_lat_tune import read_lat_tune
 from openpilot.selfdrive.selfdrived.state import StateMachine
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager, set_offroad_alert
 
@@ -117,6 +119,8 @@ class SelfdriveD:
     self.events = Events()
     self.alc_helper = ALCHelper()
     self.alc_active = False
+    self.standstill_alerts = StandstillAlerts()
+    self.standstill_alert_flags = read_lat_tune()
 
     self.initialized = False
     self.enabled = False
@@ -302,6 +306,21 @@ class SelfdriveD:
     if self.is_ldw_enabled and self.sm.valid['driverAssistance']:
       if self.sm['driverAssistance'].leftLaneDeparture or self.sm['driverAssistance'].rightLaneDeparture:
         self.events.add(EventName.ldw)
+
+    # Green light / lead departing chimes (model-derived, standstill only)
+    if self.sm.valid['longitudinalPlan'] and self.sm.valid['modelV2']:
+      leads = self.sm['modelV2'].leadsV3
+      lead_prob = float(leads[0].prob) if len(leads) else 0.0
+      lead_v = float(leads[0].v[0]) if len(leads) and len(leads[0].v) else 0.0
+      for alert in self.standstill_alerts.update(
+          bool(self.sm['controlsState'].enabled), float(CS.vEgo),
+          bool(self.sm['longitudinalPlan'].shouldStop), lead_prob, lead_v, bool(CS.gasPressed)):
+        if alert == 'green_light' and self.standstill_alert_flags.get('GreenLightAlert', '1') == '1':
+          self.events.add(EventName.greenLightAlert)
+        elif alert == 'lead_departing' and self.standstill_alert_flags.get('LeadDepartingAlert', '1') == '1':
+          self.events.add(EventName.leadDepartingAlert)
+    else:
+      self.standstill_alerts.reset()
 
     # ******************************************************************************************
     #  NOTE: To fork maintainers.
@@ -587,6 +606,7 @@ class SelfdriveD:
       self.chestnut_active = self.params.get("ChestnutActive")
       self.is_metric = self.params.get_bool("IsMetric")
       self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
+      self.standstill_alert_flags = read_lat_tune()
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
       personality = self.params.get("LongitudinalPersonality", return_default=True)
       if personality != self._personality_param:
