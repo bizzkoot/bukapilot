@@ -407,7 +407,10 @@ def update_visualisation_speed_fields(target_dict, car_state):
     target_dict["vCruiseCluster"] = v_cruise_cluster
 
 def extract_lead(r, k):
-  return {'s': r[k]['status'], 'd': r[k]['dRel'], 'y': r[k]['yRel']} if k in r else {}
+  if k not in r:
+    return {}
+  lead = r[k]
+  return {'s': lead.get('present', lead.get('status', False)), 'd': lead.get('dRel', 0.0), 'y': lead.get('yRel', 0.0)}
 
 def quantize(o):
   if isinstance(o, dict):
@@ -447,6 +450,7 @@ class AppBridge:
     self._standstill_since = None
     self._last_update_mode_touch = 0.0
     self._update_mode_error = ""
+    self._dtc_reset_error = ""
     threading.Thread(target=self.ble.start, daemon=True).start() # Start BLE peripheral
     self.receiver = ChunkReceiver(self.ble) # Handle incoming messages in separate thread
     self.send_channel = None # Keep track of which channel to send messages
@@ -1016,6 +1020,8 @@ class AppBridge:
       sett['updateModeError'] = self._update_mode_error
     except Exception as e:
       cloudlog.error(f"ka2_update_mode status error: {e}")
+    sett['dtcResetSupported'] = True
+    sett['dtcResetError'] = self._dtc_reset_error
     try:
       self.ble.chunk_and_send(CHANNEL_SETTINGS, msgpack.packb(sett))
     except Exception as e:
@@ -2604,6 +2610,22 @@ class AppBridge:
               cloudlog.error(f"ka2_lat_tune write error: {e}")
           # Put string setting if not one of the above keys, ensure above keys are popped so they will not be set below
           safe_put_all(settings)
+        case 'dtcReset':
+          try:
+            from openpilot.common.ka2_dtc_reset import request_dtc_clear
+            cs = self.sm['carState']
+            self._dtc_reset_error = request_dtc_clear(
+              is_offroad=is_offroad,
+              is_disabled=(state == log.SelfdriveState.OpenpilotState.disabled),
+              car_alive=bool(self.sm.alive['carState']),
+              standstill=bool(cs.standstill),
+              v_ego=float(cs.vEgo),
+            )
+            if not self._dtc_reset_error:
+              cloudlog.info("appbridged: queued DNGA DTC clear")
+          except Exception as e:
+            self._dtc_reset_error = f"Failed to clear error codes: {e}"
+            cloudlog.error(f"dtcReset error: {e}")
         case 'resetCalibration':
           reset_calibration(state)
         case 'reboot':

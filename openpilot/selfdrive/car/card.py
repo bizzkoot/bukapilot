@@ -20,6 +20,7 @@ from opendbc.car.car_helpers import get_car, interfaces, resolve_forced_car
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
+from openpilot.common.ka2_dtc_reset import DTC_CLEAR_FRAME, dtc_clear_active
 
 REPLAY = "REPLAY" in os.environ
 
@@ -249,6 +250,8 @@ class Car:
       # send car controls over can
       now_nanos = self.can_log_mono_time if REPLAY else int(time.monotonic() * 1e9)
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
+      if self.CP.brand == "dnga" and dtc_clear_active():
+        can_sends.append(DTC_CLEAR_FRAME)
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
 
       self.CC_prev = CC
