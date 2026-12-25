@@ -53,5 +53,19 @@ class TestRemoveStaleFinalized(ut.TestCase):
       updated.remove_stale_finalized()
 
 
+class TestRolledBackCommit(ut.TestCase):
+  def test_marker(self):
+    with tempfile.TemporaryDirectory() as d:
+      orig = updated.STAGING_ROOT
+      updated.STAGING_ROOT = d
+      try:
+        self.assertIsNone(updated.rolled_back_commit())
+        with open(os.path.join(d, "rolled_back_commit"), "w") as f:
+          f.write("abc1234\n")
+        self.assertEqual(updated.rolled_back_commit(), "abc1234")
+      finally:
+        updated.STAGING_ROOT = orig
+
+
 if __name__ == "__main__":
   ut.main()
