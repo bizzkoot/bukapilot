@@ -2602,7 +2602,7 @@ class AppBridge:
             lat_tune_updates['CornerLookahead'] = settings.pop('CornerLookahead')
           if 'DngaSteerDeltaUp' in settings:
             lat_tune_updates['DngaSteerDeltaUp'] = settings.pop('DngaSteerDeltaUp')
-          for tune_key in ('GreenLightAlert', 'LeadDepartingAlert', 'SpeedLimitControllerEnabled',
+          for tune_key in ('GreenLightAlert', 'LeadDepartingAlert', 'SharpCurveAlert', 'SpeedLimitControllerEnabled',
                            'StopSignStopsEnabled', 'SpeedLimitOffsetKph'):
             if tune_key in settings:
               lat_tune_updates[tune_key] = settings.pop(tune_key)
