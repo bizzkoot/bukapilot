@@ -54,6 +54,23 @@ function launch {
   # Remove orphaned git lock if it exists on boot
   [ -f "$DIR/.git/index.lock" ] && rm -f "$DIR/.git/index.lock"
 
+  # If a swap happened but the new install never started the updater, the previous
+  # install is still in old_openpilot: restore it after a grace period so the device
+  # does not stay stuck without openpilot (old_openpilot also blocks all updates).
+  if [ -d /data/safe_staging/old_openpilot ] && [ -f /data/safe_staging/.swap_time ]; then
+    SWAP_TIME="$(cat /data/safe_staging/.swap_time 2>/dev/null || echo 0)"
+    if [ $(( $(date +%s) - ${SWAP_TIME:-0} )) -gt 120 ]; then
+      echo "update did not start; restoring previous install from old_openpilot"
+      git -C "$DIR" rev-parse HEAD > /data/safe_staging/rolled_back_commit 2>/dev/null || true
+      mv "$DIR" /data/safe_staging/broken_openpilot
+      mv /data/safe_staging/old_openpilot "$DIR"
+      rm -rf /data/safe_staging/broken_openpilot
+      rm -f /data/safe_staging/.swap_time
+      cd "$DIR"
+      exec "$DIR/launch_chffrplus.sh"
+    fi
+  fi
+
   # Check to see if there's a valid overlay-based update available. Conditions
   # are as follows:
   #
@@ -75,6 +92,7 @@ function launch {
 
           mv "$DIR" /data/safe_staging/old_openpilot
           mv "${STAGING_ROOT}/finalized" "$DIR"
+          date +%s > /data/safe_staging/.swap_time
           cd "$DIR"
 
           # Releases before the nested openpilot/ move may need the new

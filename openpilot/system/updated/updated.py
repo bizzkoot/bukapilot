@@ -239,6 +239,13 @@ def finalize_update() -> None:
   cloudlog.info("done finalizing overlay")
 
 
+def rolled_back_commit() -> str | None:
+  try:
+    return Path(os.path.join(STAGING_ROOT, "rolled_back_commit")).read_text().strip() or None
+  except OSError:
+    return None
+
+
 def remove_stale_finalized() -> None:
   """Drop a finalized copy that duplicates the already installed commit.
 
@@ -324,6 +331,9 @@ class Updater:
   @property
   def update_available(self) -> bool:
     if os.path.isdir(OVERLAY_MERGED) and len(self.branches) > 0:
+      if self.branches[self.target_branch] == rolled_back_commit():
+        # don't retry a commit that launch_chffrplus.sh already rolled back from
+        return False
       hash_mismatch = self.get_commit_hash(OVERLAY_MERGED) != self.branches[self.target_branch]
       branch_mismatch = self.get_branch(OVERLAY_MERGED) != self.target_branch
       return hash_mismatch or branch_mismatch
@@ -429,7 +439,10 @@ class Updater:
     new_branch = self.target_branch
     new_commit = self.branches[new_branch]
     if (cur_branch, cur_commit) != (new_branch, new_commit):
-      cloudlog.info(f"update available, {cur_branch} ({str(cur_commit)[:7]}) -> {new_branch} ({str(new_commit)[:7]})")
+      if new_commit == rolled_back_commit():
+        cloudlog.warning(f"ignoring rolled-back commit {new_commit[:7]} on {new_branch}; force with an app update request")
+      else:
+        cloudlog.info(f"update available, {cur_branch} ({str(cur_commit)[:7]}) -> {new_branch} ({str(new_commit)[:7]})")
     else:
       cloudlog.info(f"up to date on {cur_branch} ({str(cur_commit)[:7]})")
 
@@ -449,6 +462,7 @@ class Updater:
     branch = self.target_branch
     git_fetch_output = run(["git", "fetch", "origin", branch], OVERLAY_MERGED)
     cloudlog.info("git fetch success: %s", git_fetch_output)
+    Path(os.path.join(STAGING_ROOT, "rolled_back_commit")).unlink(missing_ok=True)
 
     cloudlog.info("git reset in progress")
     # Check out without running the installed LFS client, the new checkout installs its own below
@@ -502,6 +516,7 @@ def main() -> None:
     if Path(old_openpilot).is_dir():
       cloudlog.event("update installed")
       shutil.rmtree(old_openpilot, ignore_errors=True)
+      Path(os.path.join(STAGING_ROOT, ".swap_time")).unlink(missing_ok=True)
       cloudlog.info("removed old_openpilot backup")
 
     if not params.get("InstallDate"):
