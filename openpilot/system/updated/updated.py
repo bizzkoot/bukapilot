@@ -239,6 +239,25 @@ def finalize_update() -> None:
   cloudlog.info("done finalizing overlay")
 
 
+def remove_stale_finalized() -> None:
+  """Drop a finalized copy that duplicates the already installed commit.
+
+  finalize_update() copies the whole tree including .git (~3.5 GB), which fills
+  KA2's 8 GB /data, so reclaim it when there is nothing new to swap in.
+  """
+  if not os.path.isdir(FINALIZED):
+    return
+  try:
+    base_commit = run(["git", "rev-parse", "HEAD"], BASEDIR).strip()
+    finalized_commit = run(["git", "rev-parse", "HEAD"], FINALIZED).strip()
+  except subprocess.CalledProcessError:
+    cloudlog.exception("remove_stale_finalized: git rev-parse failed")
+    return
+  if base_commit == finalized_commit:
+    cloudlog.info(f"removing stale finalized update duplicating {base_commit[:7]}")
+    shutil.rmtree(FINALIZED, ignore_errors=True)
+
+
 def handle_agnos_update() -> None:
   platform_name = "KA2 AGNOS" if KA2 else "AGNOS"
   cur_version = HARDWARE.get_os_version()
@@ -477,9 +496,13 @@ def main() -> None:
     except OSError as e:
       raise RuntimeError("couldn't get overlay lock; is another instance running?") from e
 
-    # Check if we just performed an update
-    if Path(os.path.join(STAGING_ROOT, "old_openpilot")).is_dir():
+    # Check if we just performed an update. Nothing restores this backup automatically
+    # and its presence blocks all further swaps in launch_chffrplus.sh, so drop it.
+    old_openpilot = os.path.join(STAGING_ROOT, "old_openpilot")
+    if Path(old_openpilot).is_dir():
       cloudlog.event("update installed")
+      shutil.rmtree(old_openpilot, ignore_errors=True)
+      cloudlog.info("removed old_openpilot backup")
 
     if not params.get("InstallDate"):
       t = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
@@ -528,6 +551,10 @@ def main() -> None:
           cloudlog.info("skipping fetch, connection metered")
         elif wait_helper.user_request == UserRequest.CHECK:
           cloudlog.info("skipping fetch, only checking")
+        elif not updater.update_available and not user_requested_fetch:
+          # nothing new on the remote: a fetch would only re-copy the whole tree into finalized
+          cloudlog.info("already up to date, skipping fetch")
+          remove_stale_finalized()
         else:
           updater.fetch_update()
           write_time_to_param(params, "UpdaterLastFetchTime")
