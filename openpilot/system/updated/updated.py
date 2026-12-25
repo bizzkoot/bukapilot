@@ -212,15 +212,20 @@ def finalize_update() -> None:
   # Copy the merged overlay view and set the update ready flag
   if os.path.exists(FINALIZED):
     shutil.rmtree(FINALIZED)
-  shutil.copytree(OVERLAY_MERGED, FINALIZED, symlinks=True)
+  try:
+    shutil.copytree(OVERLAY_MERGED, FINALIZED, symlinks=True)
 
-  run(["git", "reset", "--hard"], FINALIZED)
-  run(["git", "submodule", "foreach", "--recursive", "git", "reset", "--hard"], FINALIZED)
+    run(["git", "reset", "--hard"], FINALIZED)
+    run(["git", "submodule", "foreach", "--recursive", "git", "reset", "--hard"], FINALIZED)
+  except Exception:
+    # a partial copy fills /data and wedges the updater, so reclaim the space before failing
+    shutil.rmtree(FINALIZED, ignore_errors=True)
+    raise
 
   cloudlog.info("Starting git cleanup in finalized update")
   t = time.monotonic()
   try:
-    run(["git", "gc"], FINALIZED)
+    # no git gc: repacking the ~2GB history needs ~2GB temp and fills KA2's 8GB /data
     lfs = os.path.join(FINALIZED, "tools/lfs.sh")
     run([lfs, "prune"] if os.path.isfile(lfs) else ["git", "lfs", "prune"], FINALIZED)
     cloudlog.event("Done git cleanup", duration=time.monotonic() - t)
