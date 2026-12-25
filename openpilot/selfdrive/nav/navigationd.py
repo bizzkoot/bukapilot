@@ -1024,14 +1024,17 @@ class Navigationd:
   def _publish_osm_state(self, progress: RouteProgress | None) -> None:
     idx = self._osm_index()
     limit, stop = 0, -1.0
-    if idx is not None and idx.available and self._last_position is not None and not self.params.get_bool('IsOffroad'):
-      lat, lon = self._last_position.latitude, self._last_position.longitude
-      heading = None
+    # position: the phone's Mapbox match when we have it, else the device's own GPS
+    lat = lon = heading = None
+    if self._last_position is not None:
+      lat, lon, heading = self._last_position.latitude, self._last_position.longitude, self._last_bearing
+    elif self.sm.valid['gpsLocation']:
+      gps = self.sm['gpsLocation']
+      lat, lon, heading = float(gps.latitude), float(gps.longitude), float(gps.bearingDeg)
+    if idx is not None and idx.available and lat is not None and not self.params.get_bool('IsOffroad'):
       if self._route is not None and progress is not None and self._route.bearings:
         seg = max(0, min(int(progress.closest_segment_index), len(self._route.bearings) - 1))
         heading = self._route.bearings[seg]
-      if heading is None:
-        heading = self._last_bearing
       raw = idx.speed_limit_kph(lat, lon, heading)
       limit = int(raw) if raw else 0
       if self._route is not None and progress is not None:
@@ -1210,8 +1213,8 @@ class Navigationd:
           progress = None
         self._publish_instruction(progress, location_valid)
         self._publish_state(progress, location_valid)
-        self._publish_osm_state(progress)
         self._publish_route_if_needed()
+      self._publish_osm_state(progress)
       self.rk.keep_time()
 
 
