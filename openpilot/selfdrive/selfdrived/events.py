@@ -539,6 +539,14 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       Priority.LOW, VisualAlert.none, AudibleAlert.preAlert, 1.5),
   },
 
+  EventName.sharpCurveAlert: {
+    ET.PERMANENT: Alert(
+      "Sharp Curve Ahead",
+      "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.preAlert, 1.5),
+  },
+
   # ********** events only containing alerts that display while engaged **********
 
   EventName.steerTempUnavailableSilent: {

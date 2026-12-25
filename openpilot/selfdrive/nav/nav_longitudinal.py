@@ -74,5 +74,11 @@ def nav_turn_speed_ceiling(v_cruise: float, min_steer_speed: float = 0.0) -> flo
     if target + NAV_TURN_MIN_TARGET_DELTA >= v_cruise: continue
     ceiling = max(target, _target_for_distance(target, dist))
     best = ceiling if best is None else min(best, ceiling)
+  curve_target, curve_dist = _number(state.get("curveTargetSpeed")), _number(state.get("curveDistance"))
+  if curve_target > 0.0 and curve_dist >= 0.0:
+    target = max(curve_target, min_steer_speed)
+    if target + NAV_TURN_MIN_TARGET_DELTA < v_cruise:
+      ceiling = max(target, _target_for_distance(target, curve_dist))
+      best = ceiling if best is None else min(best, ceiling)
   result = v_cruise if best is None else min(v_cruise, best)
   return _log_nav_ceiling(v_cruise, result, state)
