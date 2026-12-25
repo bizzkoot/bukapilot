@@ -5,6 +5,7 @@ import atexit
 import base64
 import ctypes
 import gc
+import json
 from functools import cached_property
 import os
 os.environ['GMMU'] = '0' # for chestnut fast loading, noop for qcom
@@ -45,7 +46,7 @@ from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, 
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
-from openpilot.selfdrive.modeld.helpers import MODELS_DIR, chestnut_present, chestnut_compiled, modeld_pkl_path, load_oob, wait_for_chestnut
+from openpilot.selfdrive.modeld.helpers import MODELS_DIR, chestnut_present, chestnut_compiled, model_device, modeld_pkl_path, load_oob, wait_for_chestnut
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
@@ -357,12 +358,15 @@ class ModelStateRKNN(ModelState):
   def __init__(self, cam_w: int, cam_h: int, rknn_path):
     from openpilot.selfdrive.modeld.ka2_driving import DrivingRKNN
     self.image_cache = ka2_image_cache() if KA2 else None
-    jits = load_oob(modeld_pkl_path(False), False)
-    self.model_device = jits['input_specs']['new_img'][2]
-    self.input_shapes = {name: (shape, np.dtype(dtype)) for name, (shape, dtype, _) in jits['input_specs'].items()}
-    self.state_pairs = {name: f'next_{name}' for name in self.input_shapes if f'next_{name}' in jits['metadata']['output_shapes']}
+    meta_path = MODELS_DIR / 'driving_rknn_metadata.json'
+    if meta_path.exists():
+      self.model_device = model_device(False)
+      self.output_slices = {k: slice(v[0], v[1]) for k, v in json.loads(meta_path.read_text()).items()}
+    else:
+      jits = load_oob(modeld_pkl_path(False), False)
+      self.model_device = jits['input_specs']['new_img'][2]
+      self.output_slices = pickle.loads(base64.b64decode(jits['metadata']['metadata']['output_slices']))
     self.vision_input_names = ('img', 'big_img')
-    self.output_slices = pickle.loads(base64.b64decode(jits['metadata']['metadata']['output_slices']))
     self.prev_desire = np.zeros(ModelConstants.DESIRE_LEN, dtype=np.float32)
     self.chestnut = False
 
@@ -373,7 +377,8 @@ class ModelStateRKNN(ModelState):
       self.run_warp = pickle.load(f)['run']
     self.run_warp.captured._linear = lower_and_compile(self.run_warp.captured._linear)
     self.parser = Parser()
-    self.rknn = DrivingRKNN(rknn_path, int(os.getenv('RKNN_DRIVING_CORE_MASK', '4')))
+    # Default to NPU cores 0+1 (3) so driving and driver monitoring (core 2) stay disjoint.
+    self.rknn = DrivingRKNN(rknn_path, int(os.getenv('RKNN_DRIVING_CORE_MASK', '3')))
     self.desire_fp16 = np.zeros((ModelConstants.DESIRE_LEN,), dtype=np.float16)
     self.traffic_fp16 = np.zeros((1, 2), dtype=np.float16)
     self.action_fp16 = np.zeros((1, 2), dtype=np.float16)

@@ -262,10 +262,12 @@ def _probe_ka2(artifacts):
                 "reason": "app signature matched but firmware version did not"}
       health = p.health()
       serious_bad = health.get("heartbeat_lost", False) or health.get("safety_rx_checks_invalid", False)
-      fault_bad = health.get("faults", 0) != 0 or health.get("fault_status", 0) != 0
-      if fault_bad and not serious_bad:
-        # Temporary faults (e.g. CAN interrupt-rate) latch across offroad sleep until a panda reset
-        cloudlog.warning("KA2 Panda has faults %s, resetting before connect",
+      fault_status = health.get("fault_status", 0)
+      fault_bad = health.get("faults", 0) != 0 or fault_status != 0
+      # Temporary faults (fault_status == 1, e.g. CAN interrupt-rate) latch across offroad sleep until a panda reset.
+      # Do not loop-reset on permanent faults (fault_status == 2) or serious heartbeat/safety-check faults.
+      if fault_bad and not serious_bad and fault_status == 1:
+        cloudlog.warning("KA2 Panda has temporary faults %s, resetting before connect",
                          {k: health.get(k) for k in ("faults", "fault_status", "rx_buffer_overflow")})
         try:
           p.reset(reconnect=True)
@@ -273,7 +275,8 @@ def _probe_ka2(artifacts):
         except Exception as e:
           return {"kind": "unknown", "serial": serial, "reason": f"Panda reset failed: {e}"}
         serious_bad = health.get("heartbeat_lost", False) or health.get("safety_rx_checks_invalid", False)
-        fault_bad = health.get("faults", 0) != 0 or health.get("fault_status", 0) != 0
+        fault_status = health.get("fault_status", 0)
+        fault_bad = health.get("faults", 0) != 0 or fault_status != 0
       if fault_bad or serious_bad:
         return {"kind": "unhealthy", "serial": serial, "version": version, "health": health}
       if not _bootstub_marker_matches(serial, artifacts):

@@ -91,6 +91,12 @@ class TestKa2Probe(unittest.TestCase):
     self.assertEqual(state["kind"], "unhealthy")
     self.assertEqual(P.resets, 0)
 
+  def test_permanent_fault_not_reset(self):
+    P = fake_panda({**CLEAN, "faults": 28, "fault_status": 2})
+    state = self.probe(P)
+    self.assertEqual(state["kind"], "unhealthy")
+    self.assertEqual(P.resets, 0)
+
   def test_reset_failure_is_retryable_unknown(self):
     P = fake_panda({**CLEAN, "faults": 4, "fault_status": 1}, reset_raises=True)
     state = self.probe(P)

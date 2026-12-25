@@ -45,7 +45,18 @@ int dm_open(const char *path, uint32_t image_count, uint32_t calib_count, uint32
   int rc = rknn_init(&dm->ctx, (void *)path, 0, RKNN_FLAG_EXECUTE_FALLBACK_PRIOR_DEVICE_GPU, NULL);
   rknn_input_output_num io = {0};
   rknn_tensor_attr output = {0};
-  if (!rc) rc = rknn_set_core_mask(dm->ctx, RKNN_NPU_CORE_0_1_2);
+  // Default to NPU core 2 so driving (cores 0+1) and driver monitoring stay on disjoint cores.
+  rknn_core_mask cm = RKNN_NPU_CORE_2;
+  const char *cm_env = getenv("RKNN_DM_CORE_MASK");
+  if (cm_env && cm_env[0] != '\0') {
+    int v = atoi(cm_env);
+    if (v == 0) cm = RKNN_NPU_CORE_0;
+    else if (v == 1) cm = RKNN_NPU_CORE_1;
+    else if (v == 2) cm = RKNN_NPU_CORE_2;
+    else if (v == 3) cm = RKNN_NPU_CORE_0_1;
+    else if (v == 4) cm = RKNN_NPU_CORE_0_1_2;
+  }
+  if (!rc) rc = rknn_set_core_mask(dm->ctx, cm);
   if (!rc) rc = rknn_query(dm->ctx, RKNN_QUERY_IN_OUT_NUM, &io, sizeof(io));
   if (!rc && (io.n_input != 2 || io.n_output != 1)) rc = -102;
   if (!rc) rc = rknn_query(dm->ctx, RKNN_QUERY_OUTPUT_ATTR, &output, sizeof(output));
