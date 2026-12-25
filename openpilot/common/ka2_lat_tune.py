@@ -3,26 +3,26 @@ import os
 import tempfile
 
 TUNE_PATH = "/data/params/ka2_lat_tune.json"
-ALLOWED_LOOKAHEAD = (0.0, 0.1, 0.2)
-ALLOWED_DELTA_UP = (3, 4, 5)
+ALLOWED_LOOKAHEAD = (0.0, 0.1, 0.2, 0.3)
+ALLOWED_DELTA_UP = (3, 4, 5, 6)
 
 
 
 def clamp_lookahead(raw) -> str:
   try:
     val = float(raw)
-    best = min(ALLOWED_LOOKAHEAD, key=lambda x: abs(x - max(0.0, min(0.2, val))))
+    best = min(ALLOWED_LOOKAHEAD, key=lambda x: abs(x - max(ALLOWED_LOOKAHEAD[0], min(ALLOWED_LOOKAHEAD[-1], val))))
   except (TypeError, ValueError):
-    best = 0.0
+    best = ALLOWED_LOOKAHEAD[0]
   return "0.0" if best == 0.0 else f"{best:.2f}"
 
 
 def clamp_delta_up(raw) -> str:
   try:
     val = int(round(float(raw)))
-    best = max(3, min(5, val))
+    best = max(ALLOWED_DELTA_UP[0], min(ALLOWED_DELTA_UP[-1], val))
   except (TypeError, ValueError):
-    best = 3
+    best = ALLOWED_DELTA_UP[0]
   return str(best)
 
 
