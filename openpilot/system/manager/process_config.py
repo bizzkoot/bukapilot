@@ -60,8 +60,10 @@ def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("NavigationEnabled")
 
 def run_navigationd(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # Runs without a destination too: it is the speed-limit/stop-sign lookup source for the planner.
   return KA2 and (has_persistent_nav_stops(params) or (
-    started and (params.get("NavDestination") is not None or params.get_bool("NavHasRoute"))
+    started and (params.get("NavDestination") is not None or params.get_bool("NavHasRoute")
+                 or params.get_bool("NavigationEnabled"))
   ))
 
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
