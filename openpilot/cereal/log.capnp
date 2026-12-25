@@ -134,6 +134,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     blinkerSteerRequired @107;
     greenLightAlert @108;
     leadDepartingAlert @109;
+    sharpCurveAlert @110;
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;

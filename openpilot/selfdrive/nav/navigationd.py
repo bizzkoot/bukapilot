@@ -17,6 +17,7 @@ from openpilot.selfdrive.nav.destination_store import (
   NAV_STOP_VERSION_KEY, write_stop_list,
 )
 from openpilot.selfdrive.nav.route_engine import Coordinate, NavigationRoute, RouteProgress
+from openpilot.selfdrive.nav.curve_lookahead import upcoming_sharp_curve
 from openpilot.selfdrive.appbridged.nav_route_transfer import ROUTE_TRANSFER_IDLE_TIMEOUT_SECONDS
 from openpilot.selfdrive.nav.navigationd_policy import (
   NAV_STATIONARY_SPEED_MPS, ROUTE_FAILURE_RETRY_LIMIT, SAME_ROUTE_REROUTE_HOLD_SECONDS,
@@ -990,6 +991,11 @@ class Navigationd:
       "nextManeuverModifier": str(next_maneuver.get("modifier") or ""),
       "nextManeuverDistance": float(next_maneuver.get("distance") or 0.0),
     }
+    seg = max(0, min(int(progress.closest_segment_index), len(self._route.geometry_cumulative_distances) - 1))
+    curve = upcoming_sharp_curve(self._route.bearings, self._route.geometry_cumulative_distances,
+                                 self._route.geometry_cumulative_distances[seg])
+    state["curveDistance"] = round(curve.distance, 1) if curve is not None else -1.0
+    state["curveTargetSpeed"] = round(curve.target_speed, 2) if curve is not None else 0.0
     if state != self._last_nav_state:
       self.params.put(NAV_INSTRUCTION_STATE_KEY, json.dumps(state))
       self._last_nav_state = state

@@ -2,6 +2,7 @@
 import os
 import time
 import threading
+import json
 
 import openpilot.cereal.messaging as messaging
 
@@ -121,6 +122,8 @@ class SelfdriveD:
     self.alc_active = False
     self.standstill_alerts = StandstillAlerts()
     self.standstill_alert_flags = read_lat_tune()
+    self.nav_curve = (-1.0, 0.0)  # (distance_m, target_speed_mps) from NavInstructionState
+    self._curve_alert_until = 0.0
 
     self.initialized = False
     self.enabled = False
@@ -321,6 +324,13 @@ class SelfdriveD:
           self.events.add(EventName.leadDepartingAlert)
     else:
       self.standstill_alerts.reset()
+
+    # Sharp curve ahead from the route geometry (navigationd publishes it)
+    curve_dist, curve_target = self.nav_curve
+    if self.enabled and 0.0 <= curve_dist <= 70.0 and float(CS.vEgo) > curve_target + 2.0 \
+        and time.monotonic() >= self._curve_alert_until:
+      self._curve_alert_until = time.monotonic() + 8.0
+      self.events.add(EventName.sharpCurveAlert)
 
     # ******************************************************************************************
     #  NOTE: To fork maintainers.
@@ -600,6 +610,13 @@ class SelfdriveD:
     self.CS_prev = CS
 
   # file reads can block for 100+ ms when the disk is busy, so keep them off the 100 Hz loop
+  def _read_nav_curve(self) -> tuple[float, float]:
+    try:
+      state = json.loads(self.params.get("NavInstructionState") or "")
+      return (float(state.get("curveDistance", -1.0)), float(state.get("curveTargetSpeed", 0.0)))
+    except (TypeError, ValueError, AttributeError):
+      return (-1.0, 0.0)
+
   def params_thread(self, evt):
     while not evt.is_set():
       self.chestnut_loading = self.params.get_bool("ChestnutLoading")
@@ -607,6 +624,7 @@ class SelfdriveD:
       self.is_metric = self.params.get_bool("IsMetric")
       self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
       self.standstill_alert_flags = read_lat_tune()
+      self.nav_curve = self._read_nav_curve()
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
       personality = self.params.get("LongitudinalPersonality", return_default=True)
       if personality != self._personality_param:
