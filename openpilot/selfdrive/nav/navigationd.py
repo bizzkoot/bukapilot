@@ -18,6 +18,8 @@ from openpilot.selfdrive.nav.destination_store import (
 )
 from openpilot.selfdrive.nav.route_engine import Coordinate, NavigationRoute, RouteProgress
 from openpilot.selfdrive.nav.curve_lookahead import upcoming_sharp_curve
+from openpilot.selfdrive.nav.osm_speed import OsmIndex, next_stop_distance, DEFAULT_INDEX_PATH
+from openpilot.common import ka2_osm_state
 from openpilot.selfdrive.appbridged.nav_route_transfer import ROUTE_TRANSFER_IDLE_TIMEOUT_SECONDS
 from openpilot.selfdrive.nav.navigationd_policy import (
   NAV_STATIONARY_SPEED_MPS, ROUTE_FAILURE_RETRY_LIMIT, SAME_ROUTE_REROUTE_HOLD_SECONDS,
@@ -107,6 +109,9 @@ class Navigationd:
     self.sm = messaging.SubMaster(["gpsLocation", "selfdriveState", "carState"])
     self.rk = Ratekeeper(NAVIGATIOND_HZ)
     self._route: NavigationRoute | None = None
+    self._osm = None
+    self._osm_limit = -1
+    self._osm_stop = -1.0
     self._route_generation = 0
     self._published_route_generation = -1
     self._route_raw = ""
@@ -1006,6 +1011,43 @@ class Navigationd:
         f"next={state.get('nextManeuverType')}/{state.get('nextManeuverModifier')}"
       )
 
+  def _osm_index(self):
+    if self._osm is None:
+      try:
+        self._osm = OsmIndex(DEFAULT_INDEX_PATH)
+        cloudlog.warning(f"navigationd osm_index available={int(self._osm.available)} path={DEFAULT_INDEX_PATH}")
+      except Exception as e:
+        cloudlog.error(f"navigationd osm_index error: {e}")
+        self._osm = None
+    return self._osm
+
+  def _publish_osm_state(self, progress: RouteProgress | None) -> None:
+    idx = self._osm_index()
+    limit, stop = 0, -1.0
+    if idx is not None and idx.available and self._last_position is not None and not self.params.get_bool('IsOffroad'):
+      lat, lon = self._last_position.latitude, self._last_position.longitude
+      heading = None
+      if self._route is not None and progress is not None and self._route.bearings:
+        seg = max(0, min(int(progress.closest_segment_index), len(self._route.bearings) - 1))
+        heading = self._route.bearings[seg]
+      if heading is None:
+        heading = self._last_bearing
+      raw = idx.speed_limit_kph(lat, lon, heading)
+      limit = int(raw) if raw else 0
+      if self._route is not None and progress is not None:
+        stops = idx.stop_signs_near(lat, lon, 250.0)
+        if stops:
+          seg = max(0, min(int(progress.closest_segment_index), len(self._route.geometry_cumulative_distances) - 1))
+          points = [(c.latitude, c.longitude) for c in self._route.geometry]
+          dist = next_stop_distance(stops, points, self._route.geometry_cumulative_distances,
+                                    self._route.geometry_cumulative_distances[seg])
+          if dist is not None:
+            stop = round(dist, 1)
+    if limit != self._osm_limit or abs(stop - self._osm_stop) > 0.5:
+      self._osm_limit, self._osm_stop = limit, stop
+      ka2_osm_state.write({"speedLimitKph": limit, "stopSignDistance": stop})
+      cloudlog.warning(f"navigationd osm_state limit_kph={limit} stop_sign_m={stop:.1f}")
+
   def _publish_route_if_needed(self) -> None:
     if self._route_generation == self._published_route_generation: return
     msg = messaging.new_message("navRoute")
@@ -1168,6 +1210,7 @@ class Navigationd:
           progress = None
         self._publish_instruction(progress, location_valid)
         self._publish_state(progress, location_valid)
+        self._publish_osm_state(progress)
         self._publish_route_if_needed()
       self.rk.keep_time()
 
