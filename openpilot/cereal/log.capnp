@@ -132,6 +132,8 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     bigModelLoading @100;
     bigModelFailed @102;
     blinkerSteerRequired @107;
+    greenLightAlert @108;
+    leadDepartingAlert @109;
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;

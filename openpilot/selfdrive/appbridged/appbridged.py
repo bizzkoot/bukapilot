@@ -2602,6 +2602,9 @@ class AppBridge:
             lat_tune_updates['CornerLookahead'] = settings.pop('CornerLookahead')
           if 'DngaSteerDeltaUp' in settings:
             lat_tune_updates['DngaSteerDeltaUp'] = settings.pop('DngaSteerDeltaUp')
+          for chime_key in ('GreenLightAlert', 'LeadDepartingAlert'):
+            if chime_key in settings:
+              lat_tune_updates[chime_key] = settings.pop(chime_key)
           # openpilot 1.0 Autospeed supersedes CEM; drop legacy keys from older app builds.
           settings.pop('CemModelStop', None)
           settings.pop('CemLowSpeed', None)

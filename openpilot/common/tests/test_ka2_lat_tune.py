@@ -20,6 +20,14 @@ class TestKa2LatTune(ut.TestCase):
     self.assertEqual(t.clamp_delta_up("1"), "3")          # clamps to min
     self.assertEqual(t.clamp_delta_up("bad"), "3")
 
+  def test_clamp_bool(self):
+    self.assertEqual(t.clamp_bool("1"), "1")
+    self.assertEqual(t.clamp_bool("0"), "0")
+    self.assertEqual(t.clamp_bool(True), "1")
+    self.assertEqual(t.clamp_bool("false"), "0")
+    self.assertEqual(t.clamp_bool(""), "0")
+    self.assertEqual(t.clamp_bool(None), "1")            # unset keeps the chime on
+
 
 if __name__ == "__main__":
   ut.main()
