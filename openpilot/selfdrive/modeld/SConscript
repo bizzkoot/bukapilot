@@ -86,6 +86,7 @@ else:
 if device == 'KA2':
   # Production KA2 daemons load these from the modeld package.
   lenv.SharedLibrary('ka2_dm', ['ka2_dm.c'], LIBS=['rknnrt'])
+  lenv.SharedLibrary('ka2_driving', ['ka2_driving.c'], LIBS=['rknnrt'])
   lenv.SharedLibrary('ka2_cl', ['ka2_cl.c'], LIBS=['OpenCL'])
   rknn_rpath = ["/usr/local/lib", "/system/vendor/lib64", "/usr/lib/aarch64-linux-gnu"]
   for name in ('rknnmodel', 'driving_rknnmodel', 'dmonitoring_rknnmodel'):

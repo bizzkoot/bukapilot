@@ -60,3 +60,31 @@ Same efficiency ideas apply to dmonitoring C++ runner (cores 0+1, prealloc outpu
 
 - **Driving:** `MODELD_CAPTURE_FRAMES`, `MODELD_CAPTURE_PATH` for offline comparison.  
 - **DMonitoring:** `DMONITORING_CAPTURE_FRAMES`, `DMONITORING_CAPTURE_PATH`; replay with driver camera for replay.
+
+---
+
+## 7. openpilot 1.0 supercombo driving model (KA2)
+
+The 1.0 driving model (`driving_supercombo.onnx`, explicit `state_*` I/O) is a different graph from the
+10.1.2 split `driving_vision` + `driving_policy` RKNN models (those `.rknn` files are obsolete on 1.0).
+This tree runs the 1.0 model on RKNN NPU via `openpilot/selfdrive/modeld/ka2_driving.c` + `ka2_driving.py`.
+Tinygrad on the KA2 Mali GPU runs this model at ~5.7 Hz (70% frames dropped -> `Driving Model Lagging`
+blocks engagement); RKNN runs it at ~30 ms NPU / ~36-42 ms total per frame including warp.
+
+**Pipeline (reproducible):**
+1. `python3 tools/scripts/prepare_ka2_rknn_model.py <driving_supercombo.onnx> ds_v2.onnx`
+   - Gelu -> `x*sigmoid(k*(x + c2*x^3))` (NPU Sigmoid; `Erf` falls back to CPU)
+   - uint8 `new_img`/`state_img_q` -> float16; GatherND/constant Slice -> Gather
+   - Moves 5-frame image-history shift + vision input assembly to `ka2_driving.c`:
+     inputs `vision_in[1,24,128,256]`, `desire`, `traffic_convention`, `action_t`,
+     `state_desire_q`, `state_feat_q`; outputs `outputs`, `next_state_desire_q`, `next_state_feat_q`.
+2. Convert in an rknn-toolkit2 2.5.0 (aarch64, all CPUs online, `onnxruntime <1.22`) env:
+   `python3 tools/scripts/convert_ka2_rknn_model.py ds_v2.onnx driving_supercombo.rknn.gz`
+   (config: `target_platform=rk3588, optimization_level=3, enable_flash_attention=True, do_quantization=False`).
+   The `.rknn.gz` (~65 MB) loads on the AGNOS 12.0.1 runtime `librknnrt 2.3.2`.
+3. `ka2_driving.py` decompresses `.rknn.gz` in memory; `ka2_driving.c` keeps the 5-frame uint8 history,
+   packs `vision_in` native NC1HWC2, binds all inputs via `rknn_set_io_mem` pass-through, and chains
+   `next_state_*` outputs into the state inputs.
+
+**Env flags:** `USE_RKNN=0` forces tinygrad; `RKNN_DRIVING_CORE_MASK=0..4`
+(0 core0, 1 core1, 2 core2, 3 cores0-1, 4 all cores; default 4).

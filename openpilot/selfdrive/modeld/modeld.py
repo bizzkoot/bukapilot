@@ -351,6 +351,87 @@ class ModelState:
     self.prev_desire[:] = 0
 
 
+class ModelStateRKNN(ModelState):
+  """Driving model state using the RKNN NPU runner (KA2 openpilot 1.0 supercombo)."""
+
+  def __init__(self, cam_w: int, cam_h: int, rknn_path):
+    from openpilot.selfdrive.modeld.ka2_driving import DrivingRKNN
+    self.image_cache = ka2_image_cache() if KA2 else None
+    jits = load_oob(modeld_pkl_path(False), False)
+    self.model_device = jits['input_specs']['new_img'][2]
+    self.input_shapes = {name: (shape, np.dtype(dtype)) for name, (shape, dtype, _) in jits['input_specs'].items()}
+    self.state_pairs = {name: f'next_{name}' for name in self.input_shapes if f'next_{name}' in jits['metadata']['output_shapes']}
+    self.vision_input_names = ('img', 'big_img')
+    self.output_slices = pickle.loads(base64.b64decode(jits['metadata']['metadata']['output_slices']))
+    self.prev_desire = np.zeros(ModelConstants.DESIRE_LEN, dtype=np.float32)
+    self.chestnut = False
+
+    stride, y_height, uv_height, _ = get_nv12_info(cam_w, cam_h)
+    self.frame_copy_size = stride * (y_height + uv_height)
+    self.pack_warp_inputs()
+    with open(MODELS_DIR / f'driving_warp_{cam_w}x{cam_h}_tinygrad.pkl', 'rb') as f:
+      self.run_warp = pickle.load(f)['run']
+    self.run_warp.captured._linear = lower_and_compile(self.run_warp.captured._linear)
+    self.parser = Parser()
+    self.rknn = DrivingRKNN(rknn_path, int(os.getenv('RKNN_DRIVING_CORE_MASK', '4')))
+    self.desire_fp16 = np.zeros((ModelConstants.DESIRE_LEN,), dtype=np.float16)
+    self.traffic_fp16 = np.zeros((1, 2), dtype=np.float16)
+    self.action_fp16 = np.zeros((1, 2), dtype=np.float16)
+
+  def pack_warp_inputs(self) -> None:
+    npy_size = round_up(9 * 4, 128)
+    self.packed_input = np.zeros(npy_size + 2 * self.frame_copy_size, dtype=np.uint8)
+    self.input_host = Tensor(self.packed_input, device='NPY')
+    self.input_device = self.input_host.to(self.model_device)
+    self.copy_inputs = compile_copy(self.input_device)
+    self.copy_inputs()
+    self.npy = {'tfm': np.ndarray((2, 3, 3), dtype=np.float32, buffer=self.packed_input, offset=0)}
+    self.frames = self.packed_input[npy_size:].reshape(2, self.frame_copy_size)
+    self.header = memoryview(self.packed_input[:npy_size])
+    self.warp_inputs = {
+      'input_frame': input_view(self.input_device._buffer(), self.frames.shape, dtypes.uint8, npy_size),
+      'M_inv': input_view(self.input_device._buffer(), (2, 3, 3), dtypes.float32, 0),
+    }
+
+  def run(self, bufs: Mapping[str, VisionBuf | np.ndarray], transforms: dict[str, np.ndarray],
+          inputs: dict[str, np.ndarray], after_enqueue: Callable[[], None] | None = None) -> dict[str, np.ndarray]:
+    for i, key in enumerate(self.vision_input_names):
+      self.npy['tfm'][i] = transforms[key]
+
+    inputs['desire_pulse'][0] = 0
+    self.desire_fp16[:] = np.where(inputs['desire_pulse'] - self.prev_desire > .99, inputs['desire_pulse'], 0)
+    self.prev_desire[:] = inputs['desire_pulse']
+    self.traffic_fp16[:] = inputs['traffic_convention']
+    self.action_fp16[:] = inputs['action_t']
+
+    self.upload_frames(bufs)
+    if self.image_cache is not None:
+      self.image_cache.ka2_cache_enable(1)
+    try:
+      new_img = self.run_warp(**self.warp_inputs)
+    finally:
+      if self.image_cache is not None:
+        self.image_cache.ka2_cache_enable(0)
+    new_img_u8 = new_img.numpy()
+    if after_enqueue is not None:
+      after_enqueue()
+
+    model_output = self.rknn.run(np.ascontiguousarray(new_img_u8), self.desire_fp16, self.traffic_fp16, self.action_fp16)
+    outputs_dict = self.parser.parse_outputs(self.slice_outputs(model_output, self.output_slices))
+    if SEND_RAW_PRED:
+      outputs_dict['raw_pred'] = model_output.copy()
+    return outputs_dict
+
+  def warmup(self) -> None:
+    dummy_frames = {k: np.zeros(self.frame_copy_size, dtype=np.uint8) for k in self.vision_input_names}
+    eye = np.eye(3, dtype=np.float32)
+    dims = {'desire_pulse': ModelConstants.DESIRE_LEN, 'traffic_convention': 2, 'action_t': 2}
+    self.run(dummy_frames, dict.fromkeys(self.vision_input_names, eye), {k: np.zeros(v, dtype=np.float32) for k, v in dims.items()})
+    self.packed_input[:] = 0
+    self.rknn.reset_state()
+    self.prev_desire[:] = 0
+
+
 def main(demo=False):
   cloudlog.warning("modeld init")
 
@@ -416,7 +497,19 @@ def main(demo=False):
     else:
       params.put_bool("ChestnutActive", model is not None)
 
-  small_model = ModelState(cam_w, cam_h, False) if model is None or CHESTNUT else None
+  small_model = None
+  if model is None or CHESTNUT:
+    rknn_base = MODELS_DIR / os.getenv("RKNN_DRIVING_MODEL", "driving_supercombo.rknn")
+    rknn_path = next((p for p in (rknn_base, rknn_base.with_name(rknn_base.name + ".gz"),
+                                  rknn_base.with_name(rknn_base.name + ".zst")) if p.exists()), None)
+    if KA2 and rknn_path is not None and os.getenv("USE_RKNN", "1") != "0":
+      try:
+        cloudlog.warning("using RKNN driving backend (%s)", rknn_path.name)
+        small_model = ModelStateRKNN(cam_w, cam_h, rknn_path)
+      except Exception:
+        cloudlog.exception("RKNN driving backend failed, falling back to tinygrad")
+    if small_model is None:
+      small_model = ModelState(cam_w, cam_h, False)
   if model is None:
     model = small_model
   assert model is not None
