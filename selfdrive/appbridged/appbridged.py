@@ -907,6 +907,9 @@ class AppBridge:
     for key in string_keys:
       sett[key] = safe_get(key, False)
     sett['UpdaterOriginRepo'] = updater_origin_repo()
+    # onboarding state so the app can show whether Terms/Training were already accepted
+    sett['TermsAccepted'] = safe_get('HasAcceptedTerms') == terms_version
+    sett['TrainingCompleted'] = safe_get('CompletedTrainingVersion') == training_version
     try:
       target_branch = (sett.get('UpdaterTargetBranch') or '').strip()
       if target_branch:
