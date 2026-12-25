@@ -1,8 +1,51 @@
 from __future__ import annotations
-import json, math
+import json, math, time
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.common import ka2_osm_state
+from openpilot.selfdrive.nav.stop_sign_control import StopSignController
+
+_stop_sign = StopSignController()
+
+
+def nav_stop_sign_request(v_ego: float, gas_pressed: bool, long_active: bool) -> tuple[float, bool] | None:
+  """Accel candidate + stop request for an OSM stop sign on the active route."""
+  enabled = long_active and _settings().get("StopSignStopsEnabled", "1") == "1"
+  return _stop_sign.update(v_ego, ka2_osm_state.read().get("stopSignDistance"), gas_pressed, enabled)
+
+_SETTINGS_TTL_S = 1.0
+_settings_cache: dict = {"t": 0.0, "v": {}}
+
+
+def _settings() -> dict:
+  now = time.monotonic()
+  if now - _settings_cache["t"] > _SETTINGS_TTL_S:
+    try:
+      from openpilot.common.ka2_lat_tune import read_lat_tune
+      _settings_cache["v"] = read_lat_tune()
+    except Exception as e:
+      cloudlog.error(f"ka2 settings read error: {e}")
+      _settings_cache["v"] = {}
+    _settings_cache["t"] = now
+  return _settings_cache["v"]
+
+
+def nav_speed_limit_ceiling(v_cruise: float) -> float:
+  """Cap cruise to the OSM posted limit plus the configured offset."""
+  settings = _settings()
+  if settings.get("SpeedLimitControllerEnabled", "1") != "1":
+    return v_cruise
+  limit_kph = int(ka2_osm_state.read().get("speedLimitKph") or 0)
+  if limit_kph <= 0:
+    return v_cruise
+  try:
+    offset_kph = int(settings.get("SpeedLimitOffsetKph", "0"))
+  except (TypeError, ValueError):
+    offset_kph = 0
+  ceiling = max(limit_kph + offset_kph, 5) * CV.KPH_TO_MS
+  return min(v_cruise, ceiling)
+
 
 _last_logged_nav_ceiling: float | None = None
 

@@ -7,12 +7,22 @@ ALLOWED_LOOKAHEAD = (0.0, 0.1, 0.2, 0.3)
 ALLOWED_DELTA_UP = (3, 4, 5, 6)
 
 # KA2 fork settings that must not need a params registry rebuild live here too.
-BOOL_KEYS = ("GreenLightAlert", "LeadDepartingAlert")
+BOOL_KEYS = ("GreenLightAlert", "LeadDepartingAlert", "SpeedLimitControllerEnabled", "StopSignStopsEnabled")
+OFFSET_RANGE_KPH = (-15, 15)
 
 
 
 def clamp_bool(raw) -> str:
   return "0" if str(raw).strip().lower() in ("0", "false", "off", "") else "1"
+
+
+def clamp_offset_kph(raw) -> str:
+  try:
+    value = int(round(float(raw)))
+  except (TypeError, ValueError):
+    value = 0
+  lo, hi = OFFSET_RANGE_KPH
+  return str(max(lo, min(hi, value)))
 
 def clamp_lookahead(raw) -> str:
   try:
@@ -47,6 +57,7 @@ def read_lat_tune() -> dict[str, str]:
   }
   for key in BOOL_KEYS:
     out[key] = clamp_bool(data.get(key, "1"))
+  out["SpeedLimitOffsetKph"] = clamp_offset_kph(data.get("SpeedLimitOffsetKph", "0"))
   return out
 
 
@@ -59,6 +70,8 @@ def write_lat_tune(updates: dict) -> dict[str, str]:
   for key in BOOL_KEYS:
     if key in updates and updates[key] is not None:
       current[key] = clamp_bool(updates[key])
+  if "SpeedLimitOffsetKph" in updates and updates["SpeedLimitOffsetKph"] is not None:
+    current["SpeedLimitOffsetKph"] = clamp_offset_kph(updates["SpeedLimitOffsetKph"])
 
   parent = os.path.dirname(TUNE_PATH)
   os.makedirs(parent, exist_ok=True)
