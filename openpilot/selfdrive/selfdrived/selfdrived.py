@@ -328,7 +328,8 @@ class SelfdriveD:
     # Sharp curve ahead from the route geometry (navigationd publishes it)
     curve_dist, curve_target = self.nav_curve
     if self.enabled and 0.0 <= curve_dist <= 70.0 and float(CS.vEgo) > curve_target + 2.0 \
-        and time.monotonic() >= self._curve_alert_until:
+        and time.monotonic() >= self._curve_alert_until \
+        and self.standstill_alert_flags.get('SharpCurveAlert', '1') == '1':
       self._curve_alert_until = time.monotonic() + 8.0
       self.events.add(EventName.sharpCurveAlert)
 
