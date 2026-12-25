@@ -7,6 +7,13 @@ from opendbc.car.interfaces import CarStateBase
 from opendbc.car.dnga.values import DBC, CANBUS, HYBRID_CAR
 import math
 
+try:
+  from openpilot.common.params import Params
+except (ImportError, ModuleNotFoundError):
+  class Params:
+    def get(self, _key, return_default=False):
+      return None
+
 HUD_MULTIPLIER = 1.04
 
 ButtonType = structs.CarState.ButtonEvent.Type
@@ -23,6 +30,9 @@ class CarState(CarStateBase):
 
     self.is_cruise_latch = False
     self.cruise_speed = CRUISE_MIN_KPH * CV.KPH_TO_MS
+    initial_kph = Params().get("InitialCruiseSpeedKph", return_default=True)
+    if initial_kph:
+      self.cruise_speed = self._clip_cruise_speed(float(initial_kph) * CV.KPH_TO_MS)
 
     self.is_plus_btn_latch = False
     self.is_minus_btn_latch = False
@@ -115,7 +125,9 @@ class CarState(CarStateBase):
     if self.is_plus_btn_latch and not plus_button:
       self.is_cruise_latch = True
     elif self.is_minus_btn_latch and not minus_button:
-      self.cruise_speed = max(CRUISE_MIN_KPH * CV.KPH_TO_MS, current_speed_cluster)
+      # keep the remembered/initial set speed when SET- is pressed below the 30 kph floor (standstill)
+      if current_speed_cluster >= CRUISE_MIN_KPH * CV.KPH_TO_MS:
+        self.cruise_speed = current_speed_cluster
       self.is_cruise_latch = True
 
   def update(self, can_parsers):
