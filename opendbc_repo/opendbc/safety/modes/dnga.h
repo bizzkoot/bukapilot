@@ -37,16 +37,34 @@ static bool dnga_get_bit_bool(const CANPacket_t *msg, uint32_t bit_index)
   return bit_is_set;
 }
 
+/* DNGA frames use the toyota checksum (opendbc/can/dbc.py maps dnga_* to TOYOTA_CHECKSUM).
+ * Verified against stored KA2 routes: all received WHEEL_SPEED/BRAKE/GAS_PEDAL_2/ACC_BRAKE/
+ * ACC_CMD_HUD frames pass this check. */
+static uint32_t dnga_compute_checksum(const CANPacket_t *msg)
+{
+  uint32_t len = GET_LEN(msg);
+  uint8_t checksum = (uint8_t)(msg->addr) + (uint8_t)((unsigned int)(msg->addr) >> 8U) + (uint8_t)len;
+  for (uint32_t i = 0U; (i + 1U) < len; i++) {
+    checksum += (uint8_t)msg->data[i];
+  }
+  return checksum;
+}
+
+static uint32_t dnga_get_checksum(const CANPacket_t *msg)
+{
+  uint32_t checksum_byte = GET_LEN(msg) - 1U;
+  return (uint8_t)(msg->data[checksum_byte]);
+}
+
+/* ACC_BRAKE 3-bit rolling counter lives in byte 6 bits 2..4 (verified against stored
+ * KA2 routes: 2037 consecutive camera frames, 0 counter breaks). */
+static uint8_t dnga_get_counter(const CANPacket_t *msg)
+{
+  return (uint8_t)((msg->data[6] >> 2U) & 0x7U);
+}
+
 static void dnga_rx_hook(const CANPacket_t *msg)
 {
-  /* TODO / SUGGESTED SAFETY CHECK:
-   *   controls_allowed is currently forced true on every RX packet.
-   *   In a more typical openpilot safety model, controls_allowed should be
-   *   gated by real engagement state and cleared on disengage / faults /
-   *   driver override. Preserved exactly here to avoid logic changes.
-   */
-  enter_controls();
-
   if (msg->addr == 416U) {
     uint32_t wheelspeed_raw;
 
@@ -85,22 +103,17 @@ static void dnga_rx_hook(const CANPacket_t *msg)
     /* no action */
   }
 
-  /* TODO / SUGGESTED SAFETY CHECK:
-   *   If cruise-state RX frames contain a trustworthy engaged/disengaged
-   *   state, use them here to:
-   *   - allow controls only when stock ACC is truly engaged
-   *   - clear controls_allowed immediately on disengage/fault
-   *   - require valid recent engagement before first active TX
-   *
-   *   Current code only receives these frames through rx_checks and does
-   *   not semantically use them in rx_hook.
+  /* No car-side engagement signal exists in the monitored CAN frames: on stored KA2 routes the
+   * camera ACC_CMD_HUD/LKAS_HUD content is unchanged while openpilot is engaged (engagement is
+   * emulated with PCM button presses), and no bus 0 message changes at engage/disengage.
+   * controls_allowed therefore tracks driver override only: any pedal press blocks actuation
+   * (generic_rx_checks also exits on brake press while moving). RX faults still exit via safety.h.
    */
-
-  /* TODO / SUGGESTED SAFETY CHECK:
-   *   If the source frames have checksum/counter integrity fields, consider
-   *   enforcing them instead of ignoring them in rx_checks.
-   *   That would strengthen trust in wheel speed / brake / gas / cruise state.
-   */
+  if (safety.brake_pressed || safety.gas_pressed) {
+    exit_controls();
+  } else {
+    enter_controls();
+  }
 }
 
 static bool dnga_tx_hook(const CANPacket_t *msg)
@@ -111,26 +124,13 @@ static bool dnga_tx_hook(const CANPacket_t *msg)
    */
   static const uint8_t DNGA_ACC_BRAKE_MAGNITUDE_RAW_MIN = 44U;
   static const uint8_t DNGA_ACC_BRAKE_MAGNITUDE_RAW_MAX = 200U;
+  static const uint8_t DNGA_ACC_BRAKE_MAGNITUDE_RAW_NEUTRAL = 200U;  /* value 0.0 */
   static const uint8_t DNGA_ACC_BRAKE_PUMP_RAW_MAX = 10U;
   bool tx;
 
   tx = true;
 
-  /* TODO / SUGGESTED SAFETY CHECK:
-   *   Consider explicitly using controls_allowed as a hard TX gate for
-   *   actuation messages, rather than relying only on payload validation.
-   *   Preserved unchanged here because original logic does not do that.
-   */
-
-  /* TODO / SUGGESTED SAFETY CHECK:
-   *   Consider suppressing or constraining TX based on driver override:
-   *   - brake_pressed
-   *   - gas_pressed
-   *   Typical policies differ by platform, but these states are often used
-   *   to reject actuation or allow only cancel / neutral commands.
-   */
-
-  /* ACC_CMD_HUD: if engagement isn’t requested, ACC_CMD should be 0. */
+  /* ACC_CMD_HUD: if engagement isn’t requested, ACC_CMD and the accel/decel flags must be neutral. */
   if (msg->addr == 627U) {
     bool set_me_1_2;
     bool set_1_when_engage;
@@ -185,38 +185,33 @@ static bool dnga_tx_hook(const CANPacket_t *msg)
     /* no action */
   }
 
-  /* ACC_BRAKE: when engagement isn’t requested, BRAKE_REQ should be 0. */
+  /* ACC_BRAKE: neutral payload unless engaged and the driver pedals are released. */
   if (msg->addr == 625U) {
     bool set_me_1_when_engage;
+    bool brake_req;
     uint8_t magnitude_raw;
     uint8_t pump_raw;
     uint8_t pump_inverse_raw;
 
     set_me_1_when_engage = dnga_get_bit_bool(msg, 8U);
+    brake_req = dnga_get_bit_bool(msg, 13U);
+    magnitude_raw = msg->data[5];
+    pump_raw = msg->data[4];
 
-    if (!set_me_1_when_engage) {
-      bool brake_req;
-      brake_req = dnga_get_bit_bool(msg, 13U);
-      if (brake_req) {
+    /* No brake actuation unless engaged && controls_allowed && gas released: BRAKE_REQ must be
+     * clear and MAGNITUDE neutral (pump pulses are allowed, real frames carry them at the
+     * disengage edge; verified against stored KA2 routes - 0 rejected frames). */
+    if (!set_me_1_when_engage || !get_longitudinal_allowed()) {
+      if (brake_req || (magnitude_raw != DNGA_ACC_BRAKE_MAGNITUDE_RAW_NEUTRAL)) {
         tx = false;
       } else {
         /* no action */
       }
-
-      /* TODO / SUGGESTED SAFETY CHECK:
-       *   When engagement is not requested, consider requiring a fully
-       *   neutral brake payload, not only BRAKE_REQ == 0.
-       *   Example ideas:
-       *   - pump_raw == 0
-       *   - inverse pump byte == 0
-       *   - magnitude == neutral/default encoding if protocol defines one
-       */
     } else {
       /* no action */
     }
 
     /* Enforce command clipping envelope for ACC_BRAKE payload. */
-    magnitude_raw = msg->data[5];
     if ((magnitude_raw < DNGA_ACC_BRAKE_MAGNITUDE_RAW_MIN) ||
         (magnitude_raw > DNGA_ACC_BRAKE_MAGNITUDE_RAW_MAX)) {
       tx = false;
@@ -224,7 +219,6 @@ static bool dnga_tx_hook(const CANPacket_t *msg)
       /* no action */
     }
 
-    pump_raw = msg->data[4];
     if (pump_raw > DNGA_ACC_BRAKE_PUMP_RAW_MAX) {
       tx = false;
     } else {
@@ -243,7 +237,6 @@ static bool dnga_tx_hook(const CANPacket_t *msg)
 
     /* TODO / SUGGESTED SAFETY CHECK:
      *   Consider semantic consistency checks inside ACC_BRAKE, for example:
-     *   - if BRAKE_REQ == 0, require neutral pump/magnitude
      *   - if pump_raw > 0, require BRAKE_REQ == 1
      *   - reject impossible field combinations that are individually in-range
      *   - validate any reserved/constant bits if protocol defines them
@@ -280,23 +273,17 @@ static safety_config dnga_init(uint16_t param)
   };
   static const RxCheck dnga_rx_checks[] = {
     /* Wheel speed (used for vehicle_moving and for lag bookkeeping). */
-    {.msg = {{416, 0, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .max_counter = 0U, .ignore_quality_flag = true}, {0}, {0}}},
+    {.msg = {{416, 0, 8, 50U, .ignore_checksum = false, .ignore_counter = true, .max_counter = 0U, .ignore_quality_flag = true}, {0}, {0}}},
     /* Gas pressed signal (carstate.py: gasPressed = not bool(GAS_PEDAL_2.GAS_PEDAL_STEP)). */
-    {.msg = {{399, 0, 8, 60U, .ignore_checksum = true, .ignore_counter = true, .max_counter = 0U, .ignore_quality_flag = true}, {0}, {0}}},
+    {.msg = {{399, 0, 8, 60U, .ignore_checksum = false, .ignore_counter = true, .max_counter = 0U, .ignore_quality_flag = true}, {0}, {0}}},
     /* Brake pressed. */
-    {.msg = {{161, 0, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .max_counter = 0U, .ignore_quality_flag = true}, {0}, {0}}},
-    /* Cruise engagement. */
-    {.msg = {{627, 2, 8, 20U, .ignore_checksum = true, .ignore_counter = true, .max_counter = 0U, .ignore_quality_flag = true}, {0}, {0}}},
-    {.msg = {{625, 2, 8, 20U, .ignore_checksum = true, .ignore_counter = true, .max_counter = 0U, .ignore_quality_flag = true}, {0}, {0}}},
+    {.msg = {{161, 0, 8, 100U, .ignore_checksum = false, .ignore_counter = true, .max_counter = 0U, .ignore_quality_flag = true}, {0}, {0}}},
+    /* Camera ACC_CMD_HUD: no rolling counter on the wire, checksum verified. */
+    {.msg = {{627, 2, 8, 20U, .ignore_checksum = false, .ignore_counter = true, .max_counter = 0U, .ignore_quality_flag = true}, {0}, {0}}},
+    /* Camera ACC_BRAKE: 3-bit rolling counter. */
+    {.msg = {{625, 2, 8, 20U, .ignore_checksum = false, .ignore_counter = false, .max_counter = 7U, .ignore_quality_flag = true}, {0}, {0}}},
   };
   SAFETY_UNUSED(param);
-
-  /* TODO / SUGGESTED SAFETY CHECK:
-   *   Consider initializing controls_allowed from a known-safe default
-   *   that requires valid engagement before actuation.
-   *   Preserved exactly here to avoid logic changes.
-   */
-  enter_controls();
 
   return BUILD_SAFETY_CFG(dnga_rx_checks, DNGA_TX_MSGS);
 }
@@ -305,4 +292,7 @@ const safety_hooks dnga_hooks = {
   .init = dnga_init,
   .rx = dnga_rx_hook,
   .tx = dnga_tx_hook,
+  .get_checksum = dnga_get_checksum,
+  .compute_checksum = dnga_compute_checksum,
+  .get_counter = dnga_get_counter,
 };
