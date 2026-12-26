@@ -89,7 +89,7 @@ if device == 'KA2':
   lenv.SharedLibrary('ka2_driving', ['ka2_driving.c'], LIBS=['rknnrt'])
   lenv.SharedLibrary('ka2_cl', ['ka2_cl.c'], LIBS=['OpenCL'])
   rknn_rpath = ["/usr/local/lib", "/system/vendor/lib64", "/usr/lib/aarch64-linux-gnu"]
-  for name in ('rknnmodel', 'driving_rknnmodel', 'dmonitoring_rknnmodel'):
+  for name in ('rknnmodel', 'dmonitoring_rknnmodel'):
     lenv.Library(name, [f'runners/{name}.cc'], LIBS=['rknnrt'], RPATH=rknn_rpath)
 
 if not ka2_skip_tinygrad and driving_onnx_ok and dm_onnx_ok:

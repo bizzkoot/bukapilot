@@ -4,6 +4,27 @@ Consolidated from: timing TICI vs RK, vision/policy why slow, inference bottlene
 
 ---
 
+## 0. Model provenance (KA2 RKNN supercombo) — recorded 2026-12-26
+
+The KA2 runs ONE openpilot 1.0 supercombo (vision + policy in a single graph, 2580-float output) via `ka2_driving.c`. The dead split path (`driving_vision.rknn` + `driving_policy.rknn`, `runners/driving_rknn*`, `modeld_rknn.md`) was deleted on 2026-12-26.
+
+| artifact | source / sha256 |
+|---|---|
+| `models/driving_supercombo.onnx` (repo LFS pointer) | `oid sha256:586696c9557db8523c1bf47d21e6dcb6bfd7a6076eab39e550dbaa21cf80840c`, size 69 699 274 — matches upstream `64dce15d2` "Scarab Model (model rename) (#39636)" (Scarab = renamed Crumbly Cheddar) |
+| `models/driving_supercombo.rknn.gz` (runs on KA2, gzip of `ds_v2_opt3fa.rknn`, 114 735 194 B raw) | `sha256:e075747c74ed35d20c8193c8e9c2cfc9db2c7119c381c11fb68280f18285c09a` (61.7 MB) |
+| `models/driving_tinygrad.pkl` (fallback, `USE_RKNN=0`) | `sha256:99f96d46c0087fb74c661bc9ab725eb5fd1c8d7776e2d36a619544c32d0fe40c`; embedded `model_checkpoint = 22843c35-4236-4971-bc3b-934fb0cddfc2/40960/b387361f-2abe-4fd3-b341-2f920dcd4aea/1` |
+| `models/driving_rknn_metadata.json` (output slices for the RKNN graph) | `sha256:fdc58aa26f7b729e4411eb67da5741a782ca9026fcb302e3cf5913fe297ec20e` |
+| `models/dmonitoring_model.rknn` | `sha256:e345cddedd8bec5341bb22a2e10ebda900664acf72dfbbd55f1829d46501b5f8` |
+
+The RKNN conversion itself (`ds_v2_opt3fa.rknn`, Gelu→sigmoid-tanh, uint8→fp16, GatherND/Slice→Gather, history shift moved into `ka2_driving.c`) is done on the KA2 with rknn-toolkit2 2.5.0; the conversion scripts are `tools/scripts/{prepare,convert}_ka2_rknn_model.py`. Provenance is inferred from the ONNX pointer above, not from a pinned conversion log — if the RKNN is rebuilt, update this table.
+
+`modeld` now logs the backend and the model hash at startup:
+- `using RKNN driving backend (driving_supercombo.rknn.gz) sha256=…`
+- `KA2 driving backend=rknn model=driving_supercombo.rknn.gz sha256=…`
+- `KA2 driving backend=tinygrad_fallback model=…` (when RKNN init fails and the pkl fallback is used — the pkl runs ~5.7 Hz / 70 % drops on Mali, so a fallback is a functional regression even though it "works").
+
+**Lateral curvature source (decision 2026-12-26): keep plan-derived.** `get_action_from_model` (`modeld.py:126-160`) takes `desiredAccel` from the 1.0 `action` head but derives curvature from the `plan` (commit `c58966b83`, pre-1.0 semantics) so the Alza PID lateral tuning stays valid. Switching to native `action[0,0]` needs a bench A/B + one route replay; not done.
+
 ## 1. Why TICI ~20 ms vs RK ~70 ms
 
 - **Vision input path:** TICI uses zero-copy (`qcom_tensor_from_opencl_address`); RK historically did GPU→CPU→GPU (768 KB read + write). With shared context and `Tensor.from_blob(..., device='CL')`, zero-copy is now used on KA2.

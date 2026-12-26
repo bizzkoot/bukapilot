@@ -124,11 +124,15 @@ Still open (deferred, needs bench verification of byte layouts and limits):
 - Also decide what to do with the inert `ExperimentalMode=1` param and the stale `RELEASES.md` numbering.
 
 ### Step 3 — 1.0 model parity · modeld
-- Confirm provenance of `driving_supercombo.rknn.gz`: record the conversion source (Scarab ONNX commit/oid + sha256 of both `.rknn.gz` and the tinygrad pkl) in `docs/development/modeld_ka2_rk_guide.md`. No commit-pinned ONNX exists in either repo today — re-convert from the Scarab ONNX and keep the conversion record.
-- Decide lateral curvature source: keep `c58966b83` plan-derived (`modeld.py:141-149`) or switch to native `action[0,0]`. A/B on bench + one route replay.
-- Add a startup log line with model filename + sha256 + backend so a stale model is detectable in `/data/log`.
-- Hygiene: delete the dead split artifacts (`driving_vision.rknn`, `driving_policy.rknn`, `runners/driving_rknn.*`) and the stale `docs/development/modeld_rknn.md`.
-- Fallback observability: a startup counter/param when RKNN fell back to tinygrad (5.7 Hz / 70 % drops → NO_ENTRY, not graceful).
+
+**Status 2026-12-26: done (Python-only, no model rebuild)**
+
+- Provenance recorded in `docs/development/modeld_ka2_rk_guide.md` §0: ONNX pointer `586696c9…` (69699274 B, upstream `64dce15d2` Scarab rename), `driving_supercombo.rknn.gz` sha256 `e075747c…c09a`, `driving_tinygrad.pkl` sha256 `99f96d46…e40c` with `model_checkpoint 22843c35-…/b387361f-…/1`, metadata `fdc58aa2…`, `dmonitoring_model.rknn` `e345cdde…`.
+- `modeld.py`: `_sha256_file()` helper at module level; startup logs now `using RKNN driving backend (<file>) sha256=…` and `KA2 driving backend=<rknn|tinygrad|tinygrad_fallback> model=<file> sha256=…` — a stale model or a fallback to the slow Mali pkl is detectable in `/data/log`.
+- Lateral curvature source: **decided to keep plan-derived** (`c58966b83`, `modeld.py:126-160`); switching to native `action[0,0]` needs bench A/B + route replay, still open.
+- Hygiene: deleted dead split path from both trees — `models/driving_vision.rknn`, `models/driving_policy.rknn` (~95 MB in the release tree), `runners/driving_rknn.py`, `runners/driving_rknnmodel.{cc,h,pxd}`, `runners/driving_rknnmodel_pyx.pyx`, `docs/development/modeld_rknn.md`, and `'driving_rknnmodel'` from `modeld/SConscript`.
+- Fallback observability: distinct `tinygrad_fallback` backend label + exception in swaglog (no new param; params_keys.h would need a C++ rebuild).
+
 
 ### Step 4 — stop-light / stop-sign behaviour · measure first
 - Measure from stored routes (`/data/media/0/realdata`): for red-light and stop-sign events, log `modelV2.action.desiredAcceleration`, `modelV2.action.shouldStop`, ego v, and OSM stop-sign distance. There is no stop head today, so quality depends on the model accel + our heuristics.
