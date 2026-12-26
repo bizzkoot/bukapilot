@@ -99,10 +99,11 @@ Verified against stored KA2 routes (`2026-12-25--21-39-16--1`, `2026-12-25--11-5
 **Finding that changes the original plan**: DNGA has **no car-side engagement signal** in the monitored CAN frames. On stored routes the camera `ACC_CMD_HUD`/`LKAS_HUD` content is unchanged while openpilot is engaged (engagement is emulated with PCM button presses), and no bus-0 message changes at the engage/disengage transitions. `controls_allowed` therefore cannot be derived from stock ACC engagement; it is derived from driver override only.
 
 Still open (deferred, needs bench verification of byte layouts and limits):
-- steering torque check on `STEERING_LKAS` (464): the DBC's `STEER_CMD` bit layout differs from the wire layout; a naive rate check would reject legitimate frames (including stock-LDW pass-through while disengaged).
+- steering torque check on `STEERING_LKAS` (464). Decode is known (`raw11 = (d[0] << 3) | (d[1] >> 5)`, sign-extend 11 bits; verified against the packer for all 2047 values), but **no plain per-frame rate limit works**: `carcontroller` ramps `STEER_CMD` per 100 Hz tick (`DngaSteerDeltaUp` 3..6) while only sending every other tick, and the send cadence jitters, so real route 2 frames show up to +13 per frame; a 6/30 per-frame limit would have dropped 397 legitimate frames. A panda rate limit has to be time-based (like `rt_torque_rate_limit_check`) and tuned on the bench. Stock-LDW pass-through also sends `steer_req` while openpilot is not enabled (4 frames in route 2 `2026-12-25--11-57-42--5`), so steering cannot be gated on `controls_allowed` either.
 - accel/brake rate-of-change limits and engage-edge rules on `ACC_CMD_HUD`/`ACC_BRAKE`.
 - remaining semantic checks listed in the `TODO` comments in `dnga.h`.
 
+**Deployment note**: `dnga.h` runs on the panda MCU. Deploying it needs a panda firmware rebuild + flash (`rm prebuilt` then `openpilot/system/manager/build.py` on the device, panda artifacts are committed prebuilt on the release branch); the device currently still runs the old safety firmware (`ca6b5c9e1`), so nothing changes until the next flash — do not drive between the firmware change and a stationary bench check.
 
 ### Step 1 — MADS: lateral stays alive on brake · prerequisites: Step 0
 - Smallest correct version: **Pause/Resume** on brake for lateral only (sunnypilot `Steering Mode on Brake = Pause`), gated by a bool in `ka2_lat_tune.BOOL_KEYS` (no params rebuild).
