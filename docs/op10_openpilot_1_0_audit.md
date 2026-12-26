@@ -106,10 +106,15 @@ Still open (deferred, needs bench verification of byte layouts and limits):
 **Deployment note**: `dnga.h` runs on the panda MCU. Deploying it needs a panda firmware rebuild + flash (`rm prebuilt` then `openpilot/system/manager/build.py` on the device, panda artifacts are committed prebuilt on the release branch); the device currently still runs the old safety firmware (`ca6b5c9e1`), so nothing changes until the next flash — do not drive between the firmware change and a stationary bench check.
 
 ### Step 1 — MADS: lateral stays alive on brake · prerequisites: Step 0
-- Smallest correct version: **Pause/Resume** on brake for lateral only (sunnypilot `Steering Mode on Brake = Pause`), gated by a bool in `ka2_lat_tune.BOOL_KEYS` (no params rebuild).
-- Touch: `selfdrived/events.py` (`pedalPressed` USER_DISABLE), `selfdrived/selfdrived.py:267-270`, `selfdrived/state.py`, `controlsd.py:100-102` (`latActive`), `selfdrived/selfdrived.py:606`, `appbridged.py` settings allow-list, plus a cereal enum **only if** a new state is added (then `prebuilt` rebuild).
-- Must also decide re-engage: DNGA has `pcmCruise=False`, so there is no stock PCM enable → reuse the existing `ET.ENABLE` (button) or auto-resume on brake release.
-- Tests: state-machine unit test (brake press/release → latActive) + panda safety test + stationary bench.
+
+**Status 2026-12-26: implemented (lateral override flavor), default OFF** — `kommuai-rel` @ `5eb113878`, dev @ `7f13da352`.
+
+- Toggle: `MadsEnabled` in the `ka2_lat_tune` JSON store (`BOOL_KEYS`, per-key default `"0"`), also accepted from the companion app `saveConfig` allow-list in `appbridged.py`. No params-registry or C++ rebuild.
+- Behavior when enabled: a brake press emits the new `EventName.brakePressedOverride @111` (`cereal/log.capnp`, `events.py` → `ET.OVERRIDE_LONGITUDINAL`, empty alert) instead of `pedalPressed` (`USER_DISABLE`). State machine goes `enabled` → `overriding`: `selfdriveState.active` stays true so `CC.latActive` stays true, the `overrideLongitudinal` onroad event makes `CC.longActive` false (`longcontrol` → `off` → accel 0 → neutral `ACC_BRAKE`, which the new panda safety now requires while braking), and on release the state returns to `enabled` (lateral + longitudinal resume).
+- Verified on device: `EventName.brakePressedOverride` in `EVENTS` with `overrideLongitudinal`, state machine `2 → 4 → 2` for enable → brake → release and `→ 0` for stock `pedalPressed`; `py_compile` clean; `test_ka2_lat_tune` 4/4; `kommu` active, no tracebacks.
+- **Not verified / open**: no physical bench test with the toggle on (engage → brake → steering must stay, release must resume longitudinal — also check the car's PCM accepts the resumed ACC after a brake press); the companion app has no row for `MadsEnabled` yet (write `"MadsEnabled": "1"` to `/data/params/ka2_lat_tune.json` to test); this is sunnypilot's "Remain Active" flavor, not the independent-engagement MADS (lateral without ACC) and not the "Pause" flavor (no new pause state).
+- Files: `openpilot/common/ka2_lat_tune.py`, `openpilot/selfdrive/selfdrived/{selfdrived.py,events.py}`, `openpilot/selfdrive/appbridged/appbridged.py`, `openpilot/cereal/log.capnp`, `openpilot/common/tests/test_ka2_lat_tune.py`.
+
 
 ### Step 2 — auto-set cruise + HUD · controls/nav + companion app
 - Two options, pick one before coding:
