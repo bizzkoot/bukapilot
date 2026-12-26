@@ -7,7 +7,8 @@ ALLOWED_LOOKAHEAD = (0.0, 0.1, 0.2, 0.3)
 ALLOWED_DELTA_UP = (3, 4, 5, 6)
 
 # KA2 fork settings that must not need a params registry rebuild live here too.
-BOOL_KEYS = ("GreenLightAlert", "LeadDepartingAlert", "SharpCurveAlert", "SpeedLimitControllerEnabled", "StopSignStopsEnabled")
+BOOL_KEYS = ("GreenLightAlert", "LeadDepartingAlert", "SharpCurveAlert", "SpeedLimitControllerEnabled", "StopSignStopsEnabled", "MadsEnabled")
+BOOL_DEFAULTS = {"MadsEnabled": "0"}
 OFFSET_RANGE_KPH = (-15, 15)
 
 
@@ -56,7 +57,7 @@ def read_lat_tune() -> dict[str, str]:
     "DngaSteerDeltaUp": clamp_delta_up(data.get("DngaSteerDeltaUp", "3")),
   }
   for key in BOOL_KEYS:
-    out[key] = clamp_bool(data.get(key, "1"))
+    out[key] = clamp_bool(data.get(key, BOOL_DEFAULTS.get(key, "1")))
   out["SpeedLimitOffsetKph"] = clamp_offset_kph(data.get("SpeedLimitOffsetKph", "0"))
   return out
 
