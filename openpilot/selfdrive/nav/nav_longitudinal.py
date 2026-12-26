@@ -31,20 +31,45 @@ def _settings() -> dict:
   return _settings_cache["v"]
 
 
-def nav_speed_limit_ceiling(v_cruise: float) -> float:
-  """Cap cruise to the OSM posted limit plus the configured offset."""
+def nav_speed_limit_cap_kph() -> int:
+  """Effective OSM speed cap in kph (0 when the controller is off or no limit is known)."""
   settings = _settings()
   if settings.get("SpeedLimitControllerEnabled", "1") != "1":
-    return v_cruise
+    return 0
   limit_kph = int(ka2_osm_state.read().get("speedLimitKph") or 0)
   if limit_kph <= 0:
-    return v_cruise
+    return 0
   try:
     offset_kph = int(settings.get("SpeedLimitOffsetKph", "0"))
   except (TypeError, ValueError):
     offset_kph = 0
-  ceiling = max(limit_kph + offset_kph, 5) * CV.KPH_TO_MS
-  return min(v_cruise, ceiling)
+  return max(limit_kph + offset_kph, 5)
+
+
+def nav_speed_limit_ceiling(v_cruise: float) -> float:
+  """Cap cruise to the OSM posted limit plus the configured offset."""
+  cap_kph = nav_speed_limit_cap_kph()
+  if cap_kph <= 0:
+    return v_cruise
+  return min(v_cruise, cap_kph * CV.KPH_TO_MS)
+
+
+_last_published_cap: tuple[int, bool] = (0, False)
+
+
+def publish_speed_limit_cap(v_cruise_kph: float) -> None:
+  """Publish the applied OSM cap for the companion app (only writes when it changes)."""
+  global _last_published_cap
+  cap_kph = nav_speed_limit_cap_kph()
+  applied_kph = cap_kph if (cap_kph > 0 and cap_kph < v_cruise_kph) else 0
+  state = (applied_kph, applied_kph > 0)
+  if state == _last_published_cap:
+    return
+  _last_published_cap = state
+  try:
+    ka2_osm_state.write({"appliedCapKph": applied_kph, "active": state[1]})
+  except Exception as e:
+    cloudlog.error(f"ka2_osm_state write error: {e}")
 
 
 _last_logged_nav_ceiling: float | None = None

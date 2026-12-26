@@ -10,7 +10,7 @@ import time
 
 STATE_PATH = "/data/params/ka2_osm_state.json"
 READ_TTL_S = 0.5
-DEFAULT = {"speedLimitKph": 0, "stopSignDistance": -1.0}
+DEFAULT = {"speedLimitKph": 0, "stopSignDistance": -1.0, "appliedCapKph": 0, "active": False}
 
 _cache: dict = {"t": 0.0, "data": dict(DEFAULT)}
 
@@ -24,7 +24,16 @@ def _parse(raw: dict) -> dict:
     stop = float(raw.get("stopSignDistance", -1.0))
   except (TypeError, ValueError):
     stop = -1.0
-  return {"speedLimitKph": max(0, min(limit, 200)), "stopSignDistance": stop if stop >= 0 else -1.0}
+  try:
+    cap = int(raw.get("appliedCapKph", 0) or 0)
+  except (TypeError, ValueError):
+    cap = 0
+  return {
+    "speedLimitKph": max(0, min(limit, 200)),
+    "stopSignDistance": stop if stop >= 0 else -1.0,
+    "appliedCapKph": max(0, min(cap, 200)),
+    "active": bool(raw.get("active", False)),
+  }
 
 
 def read(now: float | None = None) -> dict:
