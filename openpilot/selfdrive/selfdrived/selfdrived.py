@@ -265,9 +265,12 @@ class SelfdriveD:
 
       # Disable on rising edge of accelerator or brake. Also disable on brake when speed > 0
       if (CS.gasPressed and not self.CS_prev.gasPressed and self.disengage_on_accelerator) or \
-        (CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill)) or \
         (CS.regenBraking and (not self.CS_prev.regenBraking or not CS.standstill)):
         self.events.add(EventName.pedalPressed)
+      if CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill):
+        # KA2 MADS: brake overrides longitudinal only so lateral stays engaged (resumes on release)
+        mads_enabled = self.standstill_alert_flags.get("MadsEnabled", "0") == "1"
+        self.events.add(EventName.brakePressedOverride if mads_enabled else EventName.pedalPressed)
 
       # Audible alert when stock cruise was already on at startup, since openpilot will cancel it
       if not self.startup_cruise_checked:

@@ -29,5 +29,12 @@ class TestKa2LatTune(ut.TestCase):
     self.assertEqual(t.clamp_bool(None), "1")            # unset keeps the chime on
 
 
+  def test_mads_enabled_defaults_off(self):
+    self.assertEqual(t.clamp_bool(None), "1")
+    self.assertEqual(t.BOOL_DEFAULTS.get("MadsEnabled"), "0")
+    self.assertEqual(t.clamp_bool("1"), "1")
+    self.assertEqual(t.clamp_bool("0"), "0")
+
+
 if __name__ == "__main__":
   ut.main()
