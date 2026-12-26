@@ -135,13 +135,22 @@ Still open (deferred, needs bench verification of byte layouts and limits):
 
 
 ### Step 4 — stop-light / stop-sign behaviour · measure first
-- Measure from stored routes (`/data/media/0/realdata`): for red-light and stop-sign events, log `modelV2.action.desiredAcceleration`, `modelV2.action.shouldStop`, ego v, and OSM stop-sign distance. There is no stop head today, so quality depends on the model accel + our heuristics.
-- Then: tune `should_stop` thresholds for KA2; wire `stopSign` accel candidate (`longitudinal_planner.py`, `nav/stop_sign_control.py`); optional stop-event chime via `standstill_alerts.py` + `ka2_lat_tune.BOOL_KEYS` + `appbridged.py` allow-list.
+
+**Status 2026-12-26: measured from all stored routes — not enough engaged-stop data; no threshold change made**
+
+- Added `tools/ka2_stop_analysis.py` (release `30a5906c8`, fix `342ad6dca`): replays stored rlogs and reports every standstill episode with `modelV2.action.desiredAcceleration` / `shouldStop`, `longitudinalPlan.longitudinalPlanSource` / `aTarget`, vCruise, gas/brake and engaged state.
+- Result over the 8 stored routes (35 segments, incl. the 18-segment drive `2026-12-25--11-57-42`): 22 standstill episodes, **0 while engaged**; `shouldStop` flag seen in the 6 s before 4 of them; plan source at standstill `e2e` 18, `lead0` 3, `cruise` 2 (seg 2's `lead0`/seg 3's `cruise` in the 18-seg route came from unengaged slow-downs); **no `stopSign` source ever fired** (OSM stop nodes are sparse and only fire on an active route).
+- Conclusion: `should_stop` thresholds cannot be tuned from this data; the stopSign candidate wiring stays as implemented and unexercised. Next drive should include engaged stops (and a route through OSM stop nodes) and be re-run through `tools/ka2_stop_analysis.py`.
 - Do not add a new model head unless measurement shows e2e accel misses the stop events.
 
+
 ### Step 5 — low-risk hygiene (anytime)
-- Drop stale root duplicates (`selfdrive/nav/`, `system/hardware/ka2/`, `system/sidecamerad.py`) once `launch_chffrplus.sh:101` / `updated.py` fallback is confirmed unused.
-- Reconcile `RELEASES.md` (10.1.2) with `version.h` (`1.0-release`).
+
+**Status 2026-12-26: done**
+
+- Deleted the stale root duplicates from both trees: `selfdrive/nav/` (9 older files; the live copy is `openpilot/selfdrive/nav/`), `system/hardware/ka2/` (agnos.py/json, pins, iwlist, esim, status_led, updater; live copy is `openpilot/common/hardware/ka2/`), `system/sidecamerad.py` (live copy `openpilot/system/sidecamerad.py`). The only remaining references to the legacy paths are the intentional pre-nested-layout strings in `openpilot/system/updated/updated.py:292` (fallback manifest path in the old tree) and `launch_chffrplus.sh:101` (AGNOS verify against `old_openpilot`).
+- `RELEASES.md`: added a `Version 1.0 (2026-12-15)` section on top and noted that the 10.1.x entries are the earlier KA2 release line, matching `openpilot/common/version.h` (`1.0` / `1.0-release`).
+
 
 ## 6. Runtime snapshot (device, 2026-12-26)
 
