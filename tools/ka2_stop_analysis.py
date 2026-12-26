@@ -138,7 +138,7 @@ def main():
     routes = [sys.argv[1].rstrip("/")]
   else:
     realdata = "/data/media/0/realdata"
-    prefixes = sorted({os.path.dirname(d + "/x").rsplit("/", 1)[0] for d in glob.glob(realdata + "/*--*")})
+    prefixes = sorted({d.rsplit("--", 1)[0] for d in glob.glob(realdata + "/*--*")})
     routes = sorted(prefixes)
   for r in routes:
     analyze_route(r)
