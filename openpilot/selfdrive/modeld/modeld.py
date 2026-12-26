@@ -526,24 +526,33 @@ def main(demo=False):
     rknn_path = next((p for p in (rknn_base, rknn_base.with_name(rknn_base.name + ".gz"),
                                   rknn_base.with_name(rknn_base.name + ".zst")) if p.exists()), None)
     backend = "tinygrad"
-    model_desc = ""
+    model_name = ""
+    model_sha = ""
     if KA2 and rknn_path is not None and os.getenv("USE_RKNN", "1") != "0":
       try:
-        rknn_sha = _sha256_file(rknn_path)
-        cloudlog.warning("using RKNN driving backend (%s) sha256=%s", rknn_path.name, rknn_sha)
+        model_name = rknn_path.name
+        model_sha = _sha256_file(rknn_path)
+        cloudlog.warning("using RKNN driving backend (%s) sha256=%s", model_name, model_sha)
         small_model = ModelStateRKNN(cam_w, cam_h, rknn_path)
         backend = "rknn"
-        model_desc = f"{rknn_path.name} sha256={rknn_sha}"
       except Exception:
         cloudlog.exception("RKNN driving backend failed, falling back to tinygrad")
         backend = "tinygrad_fallback"
+        model_name, model_sha = "", ""
     if small_model is None:
       small_model = ModelState(cam_w, cam_h, False)
-      if KA2 and not model_desc:
+      if KA2 and not model_name:
         pkl = MODELS_DIR / "driving_tinygrad.pkl"
-        model_desc = f"{pkl.name} sha256={_sha256_file(pkl) if pkl.exists() else 'missing'}"
+        model_name = pkl.name
+        model_sha = _sha256_file(pkl) if pkl.exists() else "missing"
     if KA2:
-      cloudlog.warning("KA2 driving backend=%s model=%s", backend, model_desc)
+      cloudlog.warning("KA2 driving backend=%s model=%s sha256=%s", backend, model_name, model_sha)
+      try:
+        from openpilot.common.ka2_modeld_state import write as write_modeld_state
+        write_modeld_state({"backend": backend, "model": model_name, "sha256": model_sha,
+                            "loadSeconds": round(time.monotonic() - st, 2)})
+      except Exception:
+        cloudlog.exception("ka2_modeld_state write failed")
   if model is None:
     model = small_model
   assert model is not None
