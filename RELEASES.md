@@ -1,3 +1,9 @@
+Version 1.0 (2026-12-15)
+=======================
+* Base: openpilot 1.0 (single end-to-end driving model: steering, gas and brakes)
+* KA2: RKNN NPU driving backend for the 1.0 supercombo, OSM speed-limit controller and stop-sign stops, companion app toggles, dnga safety hardening (RX checksum/counter, pedal-derived controls_allowed, neutral ACC_BRAKE), MADS-style lateral override on brake (`MadsEnabled`, off by default)
+* Version numbering note: `openpilot/common/version.h` reports `1.0`/`1.0-release`; the 10.1.x entries below are the earlier KA2 release line.
+
 Version 10.1.2 (2026-12-15)
 =======================
 * Improved KA2 camera quality and reliability, with better exposure and synchronized front-camera video.
