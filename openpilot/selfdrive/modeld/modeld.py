@@ -5,6 +5,7 @@ import atexit
 import base64
 import ctypes
 import gc
+import hashlib
 import json
 from functools import cached_property
 import os
@@ -446,6 +447,14 @@ class ModelStateRKNN(ModelState):
     self.prev_desire[:] = 0
 
 
+def _sha256_file(path) -> str:
+  h = hashlib.sha256()
+  with open(path, "rb") as f:
+    for chunk in iter(lambda: f.read(1 << 20), b""):
+      h.update(chunk)
+  return h.hexdigest()
+
+
 def main(demo=False):
   cloudlog.warning("modeld init")
 
@@ -516,14 +525,25 @@ def main(demo=False):
     rknn_base = MODELS_DIR / os.getenv("RKNN_DRIVING_MODEL", "driving_supercombo.rknn")
     rknn_path = next((p for p in (rknn_base, rknn_base.with_name(rknn_base.name + ".gz"),
                                   rknn_base.with_name(rknn_base.name + ".zst")) if p.exists()), None)
+    backend = "tinygrad"
+    model_desc = ""
     if KA2 and rknn_path is not None and os.getenv("USE_RKNN", "1") != "0":
       try:
-        cloudlog.warning("using RKNN driving backend (%s)", rknn_path.name)
+        rknn_sha = _sha256_file(rknn_path)
+        cloudlog.warning("using RKNN driving backend (%s) sha256=%s", rknn_path.name, rknn_sha)
         small_model = ModelStateRKNN(cam_w, cam_h, rknn_path)
+        backend = "rknn"
+        model_desc = f"{rknn_path.name} sha256={rknn_sha}"
       except Exception:
         cloudlog.exception("RKNN driving backend failed, falling back to tinygrad")
+        backend = "tinygrad_fallback"
     if small_model is None:
       small_model = ModelState(cam_w, cam_h, False)
+      if KA2 and not model_desc:
+        pkl = MODELS_DIR / "driving_tinygrad.pkl"
+        model_desc = f"{pkl.name} sha256={_sha256_file(pkl) if pkl.exists() else 'missing'}"
+    if KA2:
+      cloudlog.warning("KA2 driving backend=%s model=%s", backend, model_desc)
   if model is None:
     model = small_model
   assert model is not None
