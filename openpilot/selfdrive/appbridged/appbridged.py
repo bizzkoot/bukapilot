@@ -855,6 +855,17 @@ class AppBridge:
         v_ego = float(car_state.vEgo)
         if math.isfinite(v_ego) and v_ego >= 0.0:
           data["vMps"] = v_ego
+        # OSM speed limit + applied cap (Step 2a: ceiling-only, no cruise write).
+        try:
+          from openpilot.common import ka2_osm_state
+          osm = ka2_osm_state.read()
+          if osm.get("speedLimitKph", 0) > 0:
+            data["speedLimitKph"] = osm["speedLimitKph"]
+          if osm.get("appliedCapKph", 0) > 0:
+            data["appliedCapKph"] = osm["appliedCapKph"]
+            data["speedLimitActive"] = bool(osm.get("active", False))
+        except Exception as e:
+          cloudlog.error(f"BLE visualisation speed limit error: {e}")
         # Vertical slope cue from modelV2 path (positive = climbing flyover, negative = descending underpass/tunnel).
         if (pos := data.get("p")) and isinstance(pos, dict):
           xs, zs = pos.get("x") or (), pos.get("z") or ()

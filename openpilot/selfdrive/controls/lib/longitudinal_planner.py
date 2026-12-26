@@ -15,7 +15,8 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import Longi
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
-from openpilot.selfdrive.nav.nav_longitudinal import nav_turn_speed_ceiling, nav_speed_limit_ceiling, nav_stop_sign_request
+from openpilot.selfdrive.nav.nav_longitudinal import (nav_turn_speed_ceiling, nav_speed_limit_ceiling, nav_stop_sign_request,
+                                                        publish_speed_limit_cap)
 from openpilot.common.swaglog import cloudlog
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
@@ -61,6 +62,7 @@ class LongitudinalPlanner:
     if self.CP.openpilotLongitudinalControl:
       v_cruise = nav_turn_speed_ceiling(v_cruise, float(getattr(self.CP, "minSteerSpeed", 0.0) or 0.0))
       v_cruise = nav_speed_limit_ceiling(v_cruise)
+      publish_speed_limit_cap(v_cruise_kph)
     csc_enabled = self.params.get_bool('CurveSpeedControllerEnabled')
     if csc_enabled and self.CP.openpilotLongitudinalControl:
       model = sm['modelV2']
