@@ -1,0 +1,156 @@
+# op10 vs openpilot 1.0 — capability audit, repo map, implementation plan
+
+Audit date 2026-12-26. Sources: local repos + git history, device runtime snapshot, commaai blog/GitHub, sunnypilot docs.
+Read this before touching control policy, modeld, or opendbc safety on the op10 branches.
+
+## 1. Repo map (who is who)
+
+| path | branch | role |
+|---|---|---|
+| `~/CustomAPP/kommuai-op10` | `op10_pre_release_2` | dev tree, full history (18452 commits), submodules (`opendbc_repo` pinned `cd9e7e1b5` on `kommuai/opendbc`) |
+| `~/CustomAPP/kommuai-rel` | `op10_pre_release_2_release` | **what the KA2 device runs**; git worktree of `kommuai/.git`; 14 commits, squashed root `998e7920b "bukapilot v1.0"`, submodules **flattened as plain files**, built artifacts + `prebuilt` committed |
+| `~/CustomAPP/kommuai` (this cwd) | `pre_release_2` | the old KA2 10.x tree, do not confuse with op10 |
+
+Remotes (same in both op10 repos): `commaai` = commaai/openpilot, `origin` = bizzkoot/bukapilot, `upstream` = kommuai/bukapilot.
+
+Upstream reference points (verified locally):
+- `5df3948e3` "release: openpilot 1.0" (2026-12-15) = **merge-base with commaai/master** → the real 1.0 baseline.
+- Tag `v1.0` locally points at `8773a6b3f` "update release" (2026-12-13), 4 commits **before** `5df3948e3` — do not use the tag as the diff base.
+- `upstream/bumpbump` = `e21eb4576` (2026-12-23) "panda points to kommuai", 225 commits past 5df3948e3; README calls it "openpilot 1.0.1". It is an ancestor of dev HEAD; **our own work = 42 commits on top of bumpbump**, 267 commits past 5df3948e3.
+- `commaai/master` @ `104c687d8`; upstream `RELEASES.md` already has a `1.0.1 … New Impala driving model` placeholder.
+
+Layout gotchas:
+- openpilot code is nested: `<repo>/openpilot/...(selfdrive|system|cereal|common)`; `launch_chffrplus.sh` does `cd openpilot/system/manager`.
+- `prebuilt` marker is tracked only on the release branch → dev has no marker values, release does. `launch_chffrplus.sh:148-150` builds only when `prebuilt` is missing.
+- Root `selfdrive/nav/`, `system/hardware/ka2/`, `system/sidecamerad.py` are **stale duplicates** of `openpilot/selfdrive/nav/` etc. Real imports resolve to `openpilot.*`. `system/hardware/ka2/agnos.py` survives as a legacy fallback in `launch_chffrplus.sh:101`.
+- `kommuai-op10` lacks the acados prebuilt `*.so` / `c_generated_code` present in `kommuai-rel`; do controls experiments on `kommuai-rel` or copy those artifacts.
+- `opendbc_repo/` upstream pin `66b40028` is not in the local object DB → the fork's opendbc delta **cannot be diffed offline**; the flattened release-branch copy is the source of truth.
+
+Version markers: `version.h` = `1.0-release` (rel) / `1.0` (dev); `AGNOS_VERSION` = `12.0.1` on `/KA2` else `20.8`; `git describe` in rel is fatal (no reachable tag); `RELEASES.md` still tops out at "Version 10.1.2" — inconsistent with `1.0-release`.
+
+## 2. Capability matrix vs openpilot 1.0
+
+### We have (equal or ahead)
+
+| 1.0 item | Our op10 | Evidence |
+|---|---|---|
+| One e2e model: steering + gas + brakes | **Yes** — single 2580-float supercombo with `action` head | `openpilot/selfdrive/modeld/modeld.py:125-158`, `constants.py:31-73`, `models/driving_rknn_metadata.json` |
+| Scarab-class on-device model | **Yes** — `driving_supercombo.rknn.gz` (61.7 MB, `ds_v2_opt3fa.rknn`, 114.7 MB raw) on RKNN NPU, ~30 ms NPU / 36-42 ms total; `driving_tinygrad.pkl` fallback; upstream `64dce15d2 "Scarab Model (model rename)"` is in dev history | `modeld.py:514-527`, `ka2_driving.c/.py`; device log: `using RKNN driving backend (driving_supercombo.rknn.gz)`, `models loaded in 1.2-1.9s` |
+| Separate lat/long controllers (stock 1.0) | **Yes**, unchanged split; planner = `min(mpc, cruise, e2e accel)` | `controlsd.py:100-131`, `lib/longitudinal_planner.py:148-156` |
+| "Initial max speed" (`InitialCruiseSpeedKph`) | **Yes** + DNGA fix so the emulated PCM uses it (device value: 60) | `car/card.py:169,200`, `opendbc/car/dnga/carstate.py:33-35,127-130` |
+| Set speed as maximum | **Yes** — `min()` over candidates; OSM limit caps planner ceiling | `nav/nav_longitudinal.py:34-48` |
+| 3D plan + `hidden_state` + meta disengage probs | **Yes** (`PLAN_WIDTH=15`, `Meta.GAS_PRESS/BRAKE_PRESS`) | `constants.py:53-73`, `fill_model_msg.py:139-140` |
+
+### We do not have (gaps)
+
+| 1.0 item | Status |
+|---|---|
+| **MADS / steering alive while braking** | Absent. Brake → `pedalPressed` → `USER_DISABLE` → `latActive=False` (`selfdrived.py:267-270`, `events.py:754-758`, `state.py:26-28`, `controlsd.py:100`). Only *gas* override keeps lateral (`DisengageOnAccelerator=0`). Upstream has not merged it either (#38391/#38583 open drafts). |
+| **Auto-set cruise target speed** | Not an upstream 1.0 feature (only "Initial max speed" #39081). Our OSM limit caps the planner silently; `CS.vCruise` and the cluster HUD keep the driver's number; no UI element at all. |
+| **Springbok / chestnut large model** | Not present, not applicable to RK3588. No `springbok`/`scarab` strings anywhere in our code. |
+| **Autospeed-always-on (ExperimentalMode)** | `ExperimentalMode` is dead code (param key only, zero hits in `controls/`/`selfdrived/`); e2e accel is unconditionally a planner candidate. Device still has `ExperimentalMode=1` set — the toggle is **inert**. |
+| **Stop-light detection** | No model stop head. `shouldStop = v_ego<0.3 and a_target<0.1` heuristic (`lib/drive_helpers.py:16-17`). Fork stop stops = OSM stop-sign (`nav/stop_sign_control.py`) + heuristic. Upstream blog claims red-light stops while upstream `LIMITATIONS.md` says stop lights "are not detected" — unresolved upstream contradiction. |
+| **comma four UI / driver-cam preview** | Moot: `ui` disabled on KA2 (headless, companion app instead), `process_config.py`. |
+| **Updater fixes #39722/#39704** | Not applicable — our `updated.py` is forked (skip fetch when up-to-date, duplicate-finalized removal, auto-rollback on swap without install, no `git gc`). |
+
+### Two findings that matter more than the feature gaps
+
+1. **Lateral semantics are intentionally forked**: curvature comes from the `plan` (`c58966b83`, `modeld.py:141-149`), not `action[0,0]` — we do not use the 1.0 lateral policy output.
+2. **Safety layer is the weakest link**: `opendbc_repo/opendbc/safety/modes/dnga.h` calls `enter_controls()` on **every** RX packet (`:48`), has **no** `steer_torque_cmd_checks` on `STEERING_LKAS` (464), records but never uses gas/brake for TX rejection, no accel/brake rate limits, and sets `.ignore_checksum/.ignore_counter/.ignore_quality_flag = true` for all RX checks (`:293-299`). Contrast `toyota.h` which has all of these.
+
+Dead weight still committed: `driving_vision.rknn` (75.7 MB) + `driving_policy.rknn` (15.7 MB) + `runners/driving_rknn.*` (nothing imports them), stale root duplicates, `docs/development/modeld_rknn.md` describes the old split path.
+
+## 3. Fork-unique attributes (what only we have)
+
+| Area | Files |
+|---|---|
+| KA2 platform (RK3588, AGNOS 12.0.1, headless) | `openpilot/common/hardware/ka2/**` (hardware.h, pins, agnos.py/json, status_led, onboarding), `launch_chffrplus.sh`, `process_config.py` (KA2 gating: sidecamerad on, navd/mapsd off, ui off, appbridged/navigationd/indicatord on) |
+| RKNN NPU modeld | `modeld/{ka2_driving.c,ka2_driving.py,ka2_dm.c,ka2_dm.py,ka2_cl.c}`, `models/driving_supercombo.rknn.gz`, `driving_rknn_metadata.json`, env knobs `USE_RKNN`, `USE_RKNN_DM`, `RKNN_DRIVING_MODEL`, `RKNN_DRIVING_CORE_MASK='3'`, `RKNN_DM_CORE_MASK` |
+| BLE companion bridge | `openpilot/selfdrive/appbridged/**` (~6.2k lines, `CHANNEL_VISUALISATION 0x01`, `CHANNEL_SETTINGS 0x02`, fail-closed BLE auth, parked update mode) |
+| OSM Malaysia nav + speed limits | `openpilot/selfdrive/nav/{navigationd,route_engine,osm_speed,curve_lookahead,stop_sign_control,nav_longitudinal,nav_desire,destination_store}.py`, index `/data/ka2_osm_my.bin` (8.2 MB on device), builder `tools/osm/build_ka2_osm_index.py` |
+| Fork controls additions | `curve_speed.py` (CurveSpeedController), `standstill_alerts.py` (green-light / lead-departing chimes), `alc_helper.py` (ALC gate), latcontrol tuning + `DrivePathOffset`, `ldw.py` threshold 0.1→0.01, `LatLongitudinalPlanSource.stopSign` |
+| Toggle store (avoids C++ params rebuild) | `openpilot/common/ka2_lat_tune.py` → `/data/params/ka2_lat_tune.json`; `BOOL_KEYS = GreenLightAlert, LeadDepartingAlert, SharpCurveAlert, SpeedLimitControllerEnabled, StopSignStopsEnabled`; `OFFSET_RANGE_KPH=(-15,15)` |
+| Vehicle ports | `opendbc/car/{dnga,perodua_qve,proton,chery,geely,mg,kommu_no_output}`, `safety/modes/{dnga,proton,chery,perodua_qve}.h`; `PERODUA_ALZA` (Alza+Veloz, wheelbase 2.750, steerRatio 17.0, DNGAFlags.SNG, `openpilotLongitudinalControl=True`, PID torque lateral) |
+| Cereal schema additions | `log.capnp`: `stopSign`, `blinkerSteerRequired@107`, `greenLightAlert@108`, `leadDepartingAlert@109`, `sharpCurveAlert@110`, `npuUsagePercent@53`, side-cam fields, `ka2@8` device, `kedua@11` panda. **Schema change ⇒ delete `prebuilt` + rebuild** |
+| OTA hardening | `updated.py` (no `git gc`, cached copytree with cleanup, `remove_stale_finalized()`, `rolled_back_commit()`), `launch_chffrplus.sh:57-72` 120 s rollback |
+| RK3588 camera/encode | `system/camerad/{camera/rk.*,isp/*,sensor/ox03c10*}`, `loggerd/encoder/mpp_encoder*`, `sidecamerad/mpp_decoder*` |
+
+## 4. Sibling repos — what to borrow
+
+- **sunnypilot** (`sunnypilot/sunnypilot`, branch `staging-mici`/`dev`; user-docs on GitHub). MADS = 5-state machine **Disabled / Enabled / Paused / Soft Disabling / Overriding** (same shape as our stock `selfdrived/state.py` Active/Overriding/Soft-Disabling/User-Disable). Settings: `Main Cruise Allowed`, `Unified Engagement Mode`, `Steering Mode on Brake` (0 Remain Active / 1 Pause / 2 Disengage), `Steering Mode on Disengage`. Platform limits: cars without full bus access force `Disengage` on brake. Their 1.0 sync landed in dev/staging first.
+- **Starpilot** (fork of FrogPilot): "Always On Lateral" (AOL) with the same idea under another name; steering with cruise off, plus learned curve speed / adaptive speed limit. Useful as second implementation reference for the engagement state machine; not as a merge source.
+- **commaai master**: only upstream truth. Target only when we intentionally sync past 5df3948e3.
+
+## 5. Implementation plan (ordered)
+
+Rule: `docs/` + `prebuilt`: Python-only edits need `sudo systemctl restart kommu`; anything in `cereal/*.capnp`, `opendbc_repo/opendbc/safety/*`, C/Cython needs `rm prebuilt` + on-device `system/manager/build.py`. Release branch is squashed by `tools/release/build_release_ka2.sh`, so every change lands in dev first, then release.
+
+### Step 0 — safety hardening (blocks MADS) · `opendbc_repo/opendbc/safety/modes/dnga.h`
+
+**Status 2026-12-26: partially done** (device tree `kommuai-rel` @ `21df61f19`; dev submodule `opendbc_repo` @ `2e2954e8`).
+
+Done:
+1. **RX integrity**: toyota checksum hooks added (`dnga_get_checksum`/`dnga_compute_checksum`); checksum enforced on all five rx checks; 3-bit rolling counter enforced on `ACC_BRAKE` (byte 6 bits 2..4, max_counter 7).
+2. **Driver-override gating**: removed the unconditional `enter_controls()` on every RX packet and the `enter_controls()` in `dnga_init()`. `controls_allowed` now tracks the pedals: brake or gas pressed → exit; pedals released → enter. `generic_rx_checks()` still exits on brake press while moving.
+3. **ACC_BRAKE TX**: no brake actuation unless engaged && `controls_allowed` && gas released — requires `BRAKE_REQ == 0` and neutral `MAGNITUDE` (raw 200); pump pulses stay allowed (they occur on real disengage frames).
+
+Verified against stored KA2 routes (`2026-12-25--21-39-16--1`, `2026-12-25--11-57-42--5`): 24 465 RX-checked frames, **0 checksum failures, 0 counter breaks**; 3 954 of our TX frames replayed against the new rules, **0 would-be rejections**. Unit tests `opendbc.safety.tests.test_dnga` (17), `test_defaults`, `test_globals` pass on macOS; manual run of the full safety suite has 6 pre-existing BYD failures, unchanged with the dnga.h change stashed.
+
+**Finding that changes the original plan**: DNGA has **no car-side engagement signal** in the monitored CAN frames. On stored routes the camera `ACC_CMD_HUD`/`LKAS_HUD` content is unchanged while openpilot is engaged (engagement is emulated with PCM button presses), and no bus-0 message changes at the engage/disengage transitions. `controls_allowed` therefore cannot be derived from stock ACC engagement; it is derived from driver override only.
+
+Still open (deferred, needs bench verification of byte layouts and limits):
+- steering torque check on `STEERING_LKAS` (464): the DBC's `STEER_CMD` bit layout differs from the wire layout; a naive rate check would reject legitimate frames (including stock-LDW pass-through while disengaged).
+- accel/brake rate-of-change limits and engage-edge rules on `ACC_CMD_HUD`/`ACC_BRAKE`.
+- remaining semantic checks listed in the `TODO` comments in `dnga.h`.
+
+
+### Step 1 — MADS: lateral stays alive on brake · prerequisites: Step 0
+- Smallest correct version: **Pause/Resume** on brake for lateral only (sunnypilot `Steering Mode on Brake = Pause`), gated by a bool in `ka2_lat_tune.BOOL_KEYS` (no params rebuild).
+- Touch: `selfdrived/events.py` (`pedalPressed` USER_DISABLE), `selfdrived/selfdrived.py:267-270`, `selfdrived/state.py`, `controlsd.py:100-102` (`latActive`), `selfdrived/selfdrived.py:606`, `appbridged.py` settings allow-list, plus a cereal enum **only if** a new state is added (then `prebuilt` rebuild).
+- Must also decide re-engage: DNGA has `pcmCruise=False`, so there is no stock PCM enable → reuse the existing `ET.ENABLE` (button) or auto-resume on brake release.
+- Tests: state-machine unit test (brake press/release → latActive) + panda safety test + stationary bench.
+
+### Step 2 — auto-set cruise + HUD · controls/nav + companion app
+- Two options, pick one before coding:
+  - **(a) Divide by ceiling only (no behavior change):** keep `nav_speed_limit_ceiling`; publish `{speedLimitKph, appliedCapKph, active}` into `/data/params/ka2_lat_tune.json`-adjacent state (`common/ka2_osm_state.py`) and surface it in the companion app / chime. Cheapest, zero risk.
+  - **(b) Real set speed write:** `VCruiseHelper` (`car/cruise.py:139`) + `dnga/carstate.py` `cruise_speed` + cluster/HUD so the driver sees the applied cap. Needed if the requirement "auto-set cruise target speed on activation" is literal.
+- Files: `openpilot/selfdrive/nav/nav_longitudinal.py:34-48`, `openpilot/selfdrive/controls/lib/longitudinal_planner.py:60-63`, `openpilot/selfdrive/car/{cruise.py,card.py}`, `opendbc/car/dnga/carstate.py:33-35,127-130`, `nav/navigationd.py:1040-1051`, `appbridged.py` settings.
+- Also decide what to do with the inert `ExperimentalMode=1` param and the stale `RELEASES.md` numbering.
+
+### Step 3 — 1.0 model parity · modeld
+- Confirm provenance of `driving_supercombo.rknn.gz`: record the conversion source (Scarab ONNX commit/oid + sha256 of both `.rknn.gz` and the tinygrad pkl) in `docs/development/modeld_ka2_rk_guide.md`. No commit-pinned ONNX exists in either repo today — re-convert from the Scarab ONNX and keep the conversion record.
+- Decide lateral curvature source: keep `c58966b83` plan-derived (`modeld.py:141-149`) or switch to native `action[0,0]`. A/B on bench + one route replay.
+- Add a startup log line with model filename + sha256 + backend so a stale model is detectable in `/data/log`.
+- Hygiene: delete the dead split artifacts (`driving_vision.rknn`, `driving_policy.rknn`, `runners/driving_rknn.*`) and the stale `docs/development/modeld_rknn.md`.
+- Fallback observability: a startup counter/param when RKNN fell back to tinygrad (5.7 Hz / 70 % drops → NO_ENTRY, not graceful).
+
+### Step 4 — stop-light / stop-sign behaviour · measure first
+- Measure from stored routes (`/data/media/0/realdata`): for red-light and stop-sign events, log `modelV2.action.desiredAcceleration`, `modelV2.action.shouldStop`, ego v, and OSM stop-sign distance. There is no stop head today, so quality depends on the model accel + our heuristics.
+- Then: tune `should_stop` thresholds for KA2; wire `stopSign` accel candidate (`longitudinal_planner.py`, `nav/stop_sign_control.py`); optional stop-event chime via `standstill_alerts.py` + `ka2_lat_tune.BOOL_KEYS` + `appbridged.py` allow-list.
+- Do not add a new model head unless measurement shows e2e accel misses the stop events.
+
+### Step 5 — low-risk hygiene (anytime)
+- Drop stale root duplicates (`selfdrive/nav/`, `system/hardware/ka2/`, `system/sidecamerad.py`) once `launch_chffrplus.sh:101` / `updated.py` fallback is confirmed unused.
+- Reconcile `RELEASES.md` (10.1.2) with `version.h` (`1.0-release`).
+
+## 6. Runtime snapshot (device, 2026-12-26)
+
+```
+/data: 8.2G 4.0G used, 3.8G free
+prebuilt: present            UpdaterState: idle
+swaglog: using RKNN driving backend (driving_supercombo.rknn.gz) / models loaded in 1.2s, 1.9s
+params: ExperimentalMode=1 (inert), InitialCruiseSpeedKph=60, IsLdwEnabled=1, DisengageOnAccelerator=0, OpenpilotEnabledToggle=1
+        SpeedLimitControllerEnabled=<unset>, StopSignStopsEnabled=<unset> (defaults from ka2_lat_tune.json)
+ka2_lat_tune.json: present (CornerLookahead 0.10, DngaSteerDeltaUp 4, GreenLightAlert 1, LeadDepartingAlert 1, SharpCurveAlert 1)
+OSM index: /data/ka2_osm_my.bin 8.2 MB
+models dir: driving_supercombo.rknn.gz (64.7 MB), driving_tinygrad.pkl (78.4 MB), dmonitoring_model.rknn (9.4 MB),
+            dead driving_vision.rknn (79.4 MB) + driving_policy.rknn (16.4 MB)
+```
+
+## 7. Open risks / unresolved
+
+1. `dnga.h` (Step 0) — partially hardened (RX integrity + pedal override + neutral brake TX), but steering torque limits and accel rate limits are still missing, and `controls_allowed` cannot track a real engagement signal because none exists in the monitored CAN. **Still blocking on-road validation of MADS until bench tested.**
+2. Model provenance of `driving_supercombo.rknn.gz` is unverified (name `ds_v2_opt3fa` is fork-built); tinygrad pkl `model_checkpoint 22843c35-…` matches 1.0 supercombo shape, not a pinned upstream artifact.
+3. Upstream opendbc commit `66b40028` is missing locally → our opendbc delta vs commaai cannot be diffed without a fetch.
+4. Which upstream is authoritative for future merges: `commaai 5df3948e3` vs `kommuai/bumpbump` (225 commits apart, both treated as ours today).
+5. Toggle split: some bools live in `ka2_lat_tune.py` JSON, others in `params_keys.h` C++ params — a new feature must know which side it is on.
