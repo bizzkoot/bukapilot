@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import msgpack
+import glob
+import os
 import hashlib
 import subprocess
 import threading
@@ -429,7 +431,7 @@ class AppBridge:
       'modelV2', 'selfdriveState', 'radarState', 'extrinsicsCalibration',
       'driverMonitoringState', 'carState', 'carControl', 'carOutput',
       'controlsState', 'vehicleParameters', 'longitudinalPlan',
-      'uploaderState', 'gpsLocation', 'navInstruction'
+      'uploaderState', 'gpsLocation', 'navInstruction', 'pandaStates'
     ])
     self._event_history = {}
     self.nav_panel_subscribed = False
@@ -458,6 +460,11 @@ class AppBridge:
     self._latest_inflight_msg_ids = []
     self.send_car_names_cnt = -1
     self._nav_ble_diag_test_id = ''
+    self._diag_git = None
+    self._diag_cache = {}
+    self._diag_cache_at = 0.0
+    self._diag_replies = {}
+    self._stop_analysis_running = False
     self._nav_ble_diag_last_sequence = 0
     self._nav_ble_diag_probe_count = 0
     self._nav_ble_diag_sequence_gaps = 0
@@ -855,6 +862,17 @@ class AppBridge:
         v_ego = float(car_state.vEgo)
         if math.isfinite(v_ego) and v_ego >= 0.0:
           data["vMps"] = v_ego
+        # Live panda/pedal state for the companion app self-test screen.
+        try:
+          if self.sm.alive.get('pandaStates') and len(self.sm['pandaStates']) > 0:
+            ps = self.sm['pandaStates'][0]
+            data['controlsAllowed'] = bool(ps.controlsAllowed)
+            data['pandaFaults'] = len(ps.faults)
+            data['safetyTxBlocked'] = int(ps.safetyTxBlocked)
+          data['gasPressed'] = bool(car_state.gasPressed)
+          data['brakePressed'] = bool(car_state.brakePressed)
+        except Exception as e:
+          cloudlog.error(f"BLE visualisation pedal/panda error: {e}")
         # OSM speed limit + applied cap (Step 2a: ceiling-only, no cruise write).
         try:
           from openpilot.common import ka2_osm_state
@@ -943,6 +961,110 @@ class AppBridge:
           del self._latest_inflight_msg_ids[:-MAX_IN_FLIGHT_FRAMES]
     except Exception as e:
       cloudlog.error(f"BLE visualisation sending error: {e}")
+
+  def _git_snapshot(self):
+    if self._diag_git is None:
+      commit, dirty = "", False
+      try:
+        commit = subprocess.check_output(['git', '-C', BASEDIR, 'rev-parse', '--short', 'HEAD'],
+                                         stderr=subprocess.DEVNULL, timeout=2.0).decode().strip()
+        dirty = bool(subprocess.check_output(['git', '-C', BASEDIR, 'status', '--short'],
+                                             stderr=subprocess.DEVNULL, timeout=2.0).strip())
+      except Exception:
+        pass
+      self._diag_git = (commit, dirty)
+    return self._diag_git
+
+  def _latest_route_prefix(self):
+    try:
+      dirs = glob.glob('/data/media/0/realdata/*--*')
+      if not dirs:
+        return ""
+      newest = max(dirs, key=os.path.getmtime)
+      return os.path.join(os.path.dirname(newest), os.path.basename(newest).rsplit('--', 1)[0])
+    except Exception:
+      return ""
+
+  def _build_diag(self):
+    commit, dirty = self._git_snapshot()
+    diag = {
+      'commit': commit, 'dirty': dirty, 'pandaFw': '', 'pandaFaults': None, 'pandaFaultStatus': None,
+      'safetyMode': '', 'txBlocked': None, 'controlsAllowed': None, 'heartbeatLost': None,
+      'modelBackend': '', 'modelSha': '', 'modelLoadSeconds': 0.0, 'latestRoute': '',
+    }
+    try:
+      with open(os.path.join(BASEDIR, 'panda', 'board', 'obj', 'version'), 'r', encoding='utf-8') as f:
+        diag['pandaFw'] = f.read().strip()[:64]
+    except Exception:
+      pass
+    try:
+      if self.sm.alive.get('pandaStates') and len(self.sm['pandaStates']) > 0:
+        ps = self.sm['pandaStates'][0]
+        diag['pandaFaults'] = len(ps.faults)
+        diag['pandaFaultStatus'] = str(ps.faultStatus)
+        diag['safetyMode'] = str(ps.safetyModel)
+        diag['txBlocked'] = int(ps.safetyTxBlocked)
+        diag['controlsAllowed'] = bool(ps.controlsAllowed)
+        diag['heartbeatLost'] = bool(ps.heartbeatLost)
+    except Exception:
+      pass
+    try:
+      from openpilot.common.ka2_modeld_state import read as read_modeld_state
+      ms = read_modeld_state()
+      diag['modelBackend'] = ms.get('backend', '')
+      diag['modelSha'] = ms.get('sha256', '')
+      diag['modelLoadSeconds'] = ms.get('loadSeconds', 0.0)
+    except Exception:
+      pass
+    diag['latestRoute'] = self._latest_route_prefix()
+    return diag
+
+  def _diag(self, now):
+    if (now - self._diag_cache_at) >= 1.0 or not self._diag_cache:
+      fresh = self._build_diag()
+      # keep the last known panda fields when pandaStates is momentarily unavailable
+      for key in ('pandaFaults', 'pandaFaultStatus', 'safetyMode', 'txBlocked', 'controlsAllowed', 'heartbeatLost'):
+        if fresh.get(key) in (None, '') and self._diag_cache.get(key) not in (None, ''):
+          fresh[key] = self._diag_cache[key]
+      self._diag_cache = fresh
+      self._diag_cache_at = now
+    return dict(self._diag_cache)
+
+  def _reply(self, key, value, keep_s=5.0):
+    self._diag_replies[key] = (value, monotonic() + keep_s)
+
+  def _read_osm_state(self):
+    try:
+      from openpilot.common import ka2_osm_state
+      with open(ka2_osm_state.STATE_PATH, 'r', encoding='utf-8') as f:
+        raw = json.load(f)
+      self._reply('osmState', raw if isinstance(raw, dict) else {})
+    except Exception as e:
+      self._reply('osmState', {'error': str(e)})
+
+  def _start_stop_analysis(self):
+    if self._stop_analysis_running:
+      return
+    self._stop_analysis_running = True
+    def worker():
+      try:
+        route = self._latest_route_prefix()
+        python = '/usr/local/venv/bin/python'
+        if not os.path.isfile(python):
+          python = 'python3'
+        tool = os.path.join(BASEDIR, 'tools', 'ka2_stop_analysis.py')
+        if not os.path.isfile(tool):
+          self._reply('stopAnalysisResult', f"stop analysis tool missing: {tool}")
+          return
+        cmd = [python, tool] + ([route] if route else [])
+        out = subprocess.check_output(cmd, env={**os.environ, 'PYTHONPATH': BASEDIR},
+                                      stderr=subprocess.STDOUT, timeout=60, text=True)
+        self._reply('stopAnalysisResult', out[-4000:])
+      except Exception as e:
+        self._reply('stopAnalysisResult', f"stop analysis failed: {e}")
+      finally:
+        self._stop_analysis_running = False
+    threading.Thread(target=worker, daemon=True).start()
 
   def send_settings_message(self, is_offroad, state, is_metric):
     sett = {}
@@ -1036,6 +1158,16 @@ class AppBridge:
       cloudlog.error(f"ka2_update_mode status error: {e}")
     sett['dtcResetSupported'] = True
     sett['dtcResetError'] = self._dtc_reset_error
+    try:
+      now = monotonic()
+      sett['diag'] = self._diag(now)
+      for reply_key, (reply_val, reply_expires) in list(self._diag_replies.items()):
+        if now <= reply_expires:
+          sett[reply_key] = reply_val
+        else:
+          self._diag_replies.pop(reply_key, None)
+    except Exception as e:
+      cloudlog.error(f"appbridged diag error: {e}")
     try:
       self.ble.chunk_and_send(CHANNEL_SETTINGS, msgpack.packb(sett))
     except Exception as e:
@@ -2644,6 +2776,10 @@ class AppBridge:
           except Exception as e:
             self._dtc_reset_error = f"Failed to clear error codes: {e}"
             cloudlog.error(f"dtcReset error: {e}")
+        case 'runStopAnalysis':
+          self._start_stop_analysis()
+        case 'readOsmState':
+          self._read_osm_state()
         case 'resetCalibration':
           reset_calibration(state)
         case 'reboot':
