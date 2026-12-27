@@ -1025,7 +1025,7 @@ class AppBridge:
             continue
           try:
             with open(f'/proc/{name}/cmdline', 'rb') as f:
-              if b'modeld' in f.read():
+              if b'openpilot.selfdrive.modeld.modeld' in f.read().split(b'\0'):
                 pid = int(name)
                 break
           except OSError:
