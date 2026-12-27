@@ -569,7 +569,7 @@ def main(demo=False):
       try:
         from openpilot.common.ka2_modeld_state import write as write_modeld_state
         write_modeld_state({"backend": backend, "model": model_name, "sha256": model_sha,
-                            "loadSeconds": round(time.monotonic() - st, 2)})
+                            "loadSeconds": round(time.monotonic() - st, 2), "droppedFrames": 0})
       except Exception:
         cloudlog.exception("ka2_modeld_state write failed")
   if model is None:
@@ -598,6 +598,7 @@ def main(demo=False):
   frame_id = 0
   last_vipc_frame_id = 0
   run_count = 0
+  dropped_total = 0
 
   model_transform_main = np.zeros((3, 3), dtype=np.float32)
   model_transform_extra = np.zeros((3, 3), dtype=np.float32)
@@ -721,6 +722,13 @@ def main(demo=False):
 
     # tracked dropped frames
     vipc_dropped_frames = max(0, meta_main.frame_id - last_vipc_frame_id - 1)
+    if vipc_dropped_frames and KA2:
+      dropped_total += vipc_dropped_frames
+      try:
+        from openpilot.common.ka2_modeld_state import write as write_modeld_state
+        write_modeld_state({"droppedFrames": dropped_total})
+      except Exception:
+        cloudlog.exception("ka2_modeld_state droppedFrames write failed")
     frames_dropped = frame_dropped_filter.update(min(vipc_dropped_frames, 10))
     if run_count < 10: # let frame drops warm up
       frame_dropped_filter.x = 0.

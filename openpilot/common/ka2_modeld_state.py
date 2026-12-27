@@ -1,14 +1,15 @@
-"""KA2 modeld start-up state (backend, model file, sha256, load time).
+"""KA2 modeld state (backend, model file, sha256, load time, dropped frames).
 
-modeld writes it once at startup; appbridged reads it for the companion app
-self-test screen. Kept out of the Params registry so no C++ rebuild is needed.
+modeld writes it at startup and again whenever frames are dropped; appbridged
+reads it for the companion app Test tab. Kept out of the Params registry so no
+C++ rebuild is needed.
 """
 import json
 import os
 import tempfile
 
 STATE_PATH = "/data/params/ka2_modeld_state.json"
-DEFAULT = {"backend": "", "model": "", "sha256": "", "loadSeconds": 0.0}
+DEFAULT = {"backend": "", "model": "", "sha256": "", "loadSeconds": 0.0, "droppedFrames": 0}
 
 
 def _parse(raw: dict) -> dict:
@@ -19,11 +20,16 @@ def _parse(raw: dict) -> dict:
     load = float(raw.get("loadSeconds", 0.0) or 0.0)
   except (TypeError, ValueError, OverflowError):
     load = 0.0
+  try:
+    dropped = int(raw.get("droppedFrames", 0) or 0)
+  except (TypeError, ValueError, OverflowError):
+    dropped = 0
   return {
     "backend": _text("backend", 32),
     "model": _text("model", 96),
     "sha256": _text("sha256", 64),
     "loadSeconds": round(max(0.0, load), 2),
+    "droppedFrames": max(0, dropped),
   }
 
 

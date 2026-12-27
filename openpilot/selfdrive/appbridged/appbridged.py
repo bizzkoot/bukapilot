@@ -441,7 +441,7 @@ class AppBridge:
   def __init__(self, sm=None):
     self.ble = BLEBridge()
     self.sm = sm if sm else messaging.SubMaster([
-      'modelV2', 'selfdriveState', 'radarState', 'extrinsicsCalibration',
+      'modelV2', 'selfdriveState', 'selfdriveStateSP', 'radarState', 'extrinsicsCalibration',
       'driverMonitoringState', 'carState', 'carControl', 'carOutput',
       'controlsState', 'vehicleParameters', 'longitudinalPlan',
       'uploaderState', 'gpsLocation', 'navInstruction', 'pandaStates', 'can',
@@ -1015,12 +1015,40 @@ class AppBridge:
     except Exception:
       return ""
 
+  def _modeld_rss_mb(self):
+    """Resident memory of the running modeld process (MB); 0.0 when not found."""
+    pid = getattr(self, '_modeld_pid', None)
+    try:
+      if pid is None:
+        for name in os.listdir('/proc'):
+          if not name.isdigit():
+            continue
+          try:
+            with open(f'/proc/{name}/cmdline', 'rb') as f:
+              if b'modeld' in f.read():
+                pid = int(name)
+                break
+          except OSError:
+            continue
+        self._modeld_pid = pid
+      if pid is None:
+        return 0.0
+      with open(f'/proc/{pid}/status', 'r', encoding='utf-8') as f:
+        for line in f:
+          if line.startswith('VmRSS:'):
+            return round(int(line.split()[1]) / 1024.0, 1)
+    except Exception:
+      self._modeld_pid = None
+    return 0.0
+
   def _build_diag(self):
     commit, dirty = self._git_snapshot()
     diag = {
       'commit': commit, 'dirty': dirty, 'pandaFw': '', 'pandaFaults': None, 'pandaFaultStatus': None,
       'safetyMode': '', 'txBlocked': None, 'controlsAllowed': None, 'heartbeatLost': None,
       'modelBackend': '', 'modelSha': '', 'modelLoadSeconds': 0.0, 'latestRoute': '',
+      'modelName': '', 'modeldRssMb': 0.0, 'frameDropPerc': 0.0, 'droppedFrames': 0,
+      'madsActive': None, 'madsEnabled': None, 'madsState': '',
     }
     try:
       with open(os.path.join(BASEDIR, 'panda', 'board', 'obj', 'version'), 'r', encoding='utf-8') as f:
@@ -1044,6 +1072,25 @@ class AppBridge:
       diag['modelBackend'] = ms.get('backend', '')
       diag['modelSha'] = ms.get('sha256', '')
       diag['modelLoadSeconds'] = ms.get('loadSeconds', 0.0)
+      diag['modelName'] = ms.get('model', '')
+      diag['droppedFrames'] = int(ms.get('droppedFrames', 0) or 0)
+    except Exception:
+      pass
+    try:
+      diag['modeldRssMb'] = self._modeld_rss_mb()
+    except Exception:
+      pass
+    try:
+      if self.sm.valid.get('modelV2'):
+        diag['frameDropPerc'] = round(float(self.sm['modelV2'].frameDropPerc), 2)
+    except Exception:
+      pass
+    try:
+      if self.sm.valid.get('selfdriveStateSP'):
+        mads = self.sm['selfdriveStateSP'].mads
+        diag['madsActive'] = bool(mads.active)
+        diag['madsEnabled'] = bool(mads.enabled)
+        diag['madsState'] = str(mads.state)
     except Exception:
       pass
     diag['latestRoute'] = self._latest_route_prefix()

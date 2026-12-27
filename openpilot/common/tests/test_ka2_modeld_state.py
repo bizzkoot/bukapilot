@@ -21,6 +21,7 @@ class TestKa2ModeldState(ut.TestCase):
     self.assertEqual(d["backend"], "")
     self.assertEqual(d["sha256"], "")
     self.assertEqual(d["loadSeconds"], 0.0)
+    self.assertEqual(d["droppedFrames"], 0)
 
   def test_write_merges_and_roundtrips(self):
     st.write({"backend": "rknn", "model": "driving_supercombo.rknn.gz", "sha256": "e075747c", "loadSeconds": 1.23})
@@ -29,6 +30,10 @@ class TestKa2ModeldState(ut.TestCase):
     self.assertEqual(d["model"], "driving_supercombo.rknn.gz")
     self.assertEqual(d["sha256"], "e075747c")
     self.assertAlmostEqual(d["loadSeconds"], 1.23)
+    st.write({"droppedFrames": 12})
+    d = st.read()
+    self.assertEqual(d["droppedFrames"], 12)
+    self.assertEqual(d["model"], "driving_supercombo.rknn.gz")  # other fields are preserved
     st.write({"backend": "tinygrad_fallback"})
     d = st.read()
     self.assertEqual(d["backend"], "tinygrad_fallback")
@@ -38,12 +43,13 @@ class TestKa2ModeldState(ut.TestCase):
 
   def test_parse_clamps_and_sanitizes(self):
     with open(st.STATE_PATH, "w", encoding="utf-8") as f:
-      json.dump({"backend": 5, "model": ["x"], "sha256": "a" * 200, "loadSeconds": "bad"}, f)
+      json.dump({"backend": 5, "model": ["x"], "sha256": "a" * 200, "loadSeconds": "bad", "droppedFrames": -3}, f)
     d = st.read()
     self.assertEqual(d["backend"], "")
     self.assertEqual(d["model"], "")
     self.assertEqual(d["sha256"], "a" * 64)  # long strings are truncated, not dropped
     self.assertEqual(d["loadSeconds"], 0.0)
+    self.assertEqual(d["droppedFrames"], 0)  # negative counts clamp to 0
 
   def test_corrupt_file_falls_back_to_defaults(self):
     with open(st.STATE_PATH, "w", encoding="utf-8") as f:
