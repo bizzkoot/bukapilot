@@ -14,7 +14,7 @@ from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import (CONTROL_N, get_accel_from_plan, should_stop,
-                                                            ka2_lead_depart_resume)
+                                                            ka2_allow_cruise_resume, ka2_lead_depart_resume)
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.selfdrive.nav.nav_longitudinal import (nav_turn_speed_ceiling, nav_speed_limit_ceiling, nav_stop_sign_request,
                                                         publish_speed_limit_cap)
@@ -160,6 +160,8 @@ class LongitudinalPlanner:
     lead = sm['radarState'].leadOne
     cs = sm['carState']
     if ka2_lead_depart_resume(v_ego, bool(cs.brakePressed), bool(lead.present), float(lead.vLead)):
+      candidates = [c for c in candidates if c[1] != LongitudinalPlanSource.e2e]
+    elif ka2_allow_cruise_resume(self.a_cruise, output_a_target_e2e, self.params.get_bool('ExperimentalMode')):
       candidates = [c for c in candidates if c[1] != LongitudinalPlanSource.e2e]
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])

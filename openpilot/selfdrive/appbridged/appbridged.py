@@ -1183,7 +1183,7 @@ class AppBridge:
       'UpdaterFetchAvailable',
       'DisengageOnAccelerator', 'AlwaysOnDM', 'AlwaysOnDMLock',
       'RecordAudio', 'ShowDebugInfo', 'NavigationEnabled',
-      'CurveSpeedControllerEnabled',
+      'CurveSpeedControllerEnabled', 'ExperimentalMode',
     }
     string_keys = {
       'FeaturesPackage', 'CarName', 'UpdaterTargetBranch',
