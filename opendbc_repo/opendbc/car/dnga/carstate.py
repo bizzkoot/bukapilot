@@ -38,6 +38,7 @@ class CarState(CarStateBase):
     self.camera_acc_missing = 0
     self.camera_acc_dropped_on_pedal = False
     self.cancel_btn_prev = False
+    self.cancel_confirm = 0
     self.cruise_speed = CRUISE_MIN_KPH * CV.KPH_TO_MS
     initial_kph = Params().get("InitialCruiseSpeedKph", return_default=True)
     if initial_kph:
@@ -205,8 +206,10 @@ class CarState(CarStateBase):
     self._handle_lkas_button_latch(cp)
 
     ret.invalidLkasSetting = not self.lkas_latch
+    camera_available = False
     if cp_cam.can_valid:
-      ret.cruiseState.available = bool(cp_cam.vl["ACC_CMD_HUD"]["SET_ME_1_2"])
+      camera_available = bool(cp_cam.vl["ACC_CMD_HUD"]["SET_ME_1_2"])
+      ret.cruiseState.available = camera_available
       self.distance_val = int(cp_cam.vl["ACC_CMD_HUD"]["FOLLOW_DISTANCE"])
 
     prev_distance_button = self.distance_button
@@ -215,11 +218,25 @@ class CarState(CarStateBase):
     prev_minus_button = self.is_minus_btn_latch
 
     minus_button, plus_button, hybrid_cancel = self._read_cruise_buttons(cp)
-    # The PCM mirrors the camera's own brake cancel as PCM_BUTTONS.CANCEL, so with MADS a cancel
-    # while braking is the camera's (a cancel on gas is still the driver's).
+    # The PCM mirrors the camera's own brake cancel as the same PCM_BUTTONS.CANCEL pulse the driver
+    # sends, so with MADS a cancel while braking is only accepted if the camera ACC stays on: its own
+    # cancel drops SET_ME_1_2 within ~0.8 s, while a driver cancel leaves the camera ACC engaged.
     cancel_pressed = bool(cp.vl["PCM_BUTTONS"]["CANCEL"]) or hybrid_cancel
-    driver_cancel = cancel_pressed and not self.cancel_btn_prev and not (self.mads_enabled and ret.brakePressed)
+    cancel_rising = cancel_pressed and not self.cancel_btn_prev
     self.cancel_btn_prev = cancel_pressed
+    driver_cancel = False
+    if cancel_rising and not (self.mads_enabled and ret.brakePressed):
+      driver_cancel = True
+    elif self.cancel_confirm > 0:
+      if not camera_available:
+        self.cancel_confirm = 0
+      elif self.cancel_confirm == 1:
+        self.cancel_confirm = 0
+        driver_cancel = True
+      else:
+        self.cancel_confirm -= 1
+    if cancel_rising and self.mads_enabled and ret.brakePressed:
+      self.cancel_confirm = int(1.0 / DT_CTRL)
     ret.buttonEvents = [
       *create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise}),
       *create_button_events(int(plus_button), int(prev_plus_button), {1: ButtonType.accelCruise}),
@@ -239,7 +256,7 @@ class CarState(CarStateBase):
 
     # The stock camera ACC we keep engaged cancels itself when the driver brakes and the PCM
     # mirrors that as PCM_BUTTONS.CANCEL on the main bus. With MADS the brake must not disengage.
-    if cancel_pressed and not (self.mads_enabled and ret.brakePressed):
+    if driver_cancel or (cancel_pressed and not (self.mads_enabled and ret.brakePressed)):
       self.is_cruise_latch = False
 
     if ret.brakePressed and not self.mads_enabled:
