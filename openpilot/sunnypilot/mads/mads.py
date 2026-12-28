@@ -120,8 +120,8 @@ class ModularAssistiveDrivingSystem:
 
     for be in CS.buttonEvents:
       if be.type == ButtonType.cancel:
-        if not self.selfdrive.enabled and self.selfdrive.enabled_prev:
-          self.events_sp.add(EventNameSP.manualLongitudinalRequired)
+        # KA2: a driver CANCEL disengages everything (ACC + steering), not only longitudinal.
+        self.events_sp.add(EventNameSP.lkasDisable)
       if be.type == ButtonType.lkas and be.pressed and CS.cruiseState.available:
         if self.enabled:
           if self.selfdrive.enabled:
@@ -145,8 +145,10 @@ class ModularAssistiveDrivingSystem:
       if self.state_machine.state == State.paused:
         self.events_sp.add(EventNameSP.silentLkasEnable)
 
-    # KA2: an ACC-off/cancel disengage must also drop lateral (steering), unlike sunnypilot where
-    # MADS survives it. Only the pedal override event is hidden from MADS so brake/gas keep steering.
+    # KA2: a camera ACC-off/cancel on the bus only drops longitudinal (a driver CANCEL disengages
+    # steering via lkasDisable above); the pedal override is hidden so brake/gas keep steering.
+    self.events.remove(EventName.pcmDisable)
+    self.events.remove(EventName.buttonCancel)
     self.events.remove(EventName.pedalPressed)
     self.events.remove(EventName.wrongCruiseMode)
 
