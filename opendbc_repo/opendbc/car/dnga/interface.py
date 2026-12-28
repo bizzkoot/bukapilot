@@ -39,7 +39,7 @@ class CarInterface(CarInterfaceBase):
     wheel_speed_factor = 1.0
 
     if candidate == CAR.PERODUA_ALZA:
-      ret.lateralTuning.pid.kiV, ret.lateralTuning.pid.kpV = [[0.04, 0.08], [0.12, 0.14]]
+      ret.lateralTuning.pid.kiV, ret.lateralTuning.pid.kpV = [[0.04, 0.08], [0.18, 0.22]]
       ret.lateralTuning.pid.kf = 0.00018
       wheel_speed_factor = 1.425
     elif candidate == CAR.PERODUA_ATIVA:
