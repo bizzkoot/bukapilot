@@ -161,7 +161,8 @@ class LongitudinalPlanner:
     cs = sm['carState']
     if ka2_lead_depart_resume(v_ego, bool(cs.brakePressed), bool(lead.present), float(lead.vLead)):
       candidates = [c for c in candidates if c[1] != LongitudinalPlanSource.e2e]
-    elif ka2_allow_cruise_resume(self.a_cruise, output_a_target_e2e, self.params.get_bool('ExperimentalMode')):
+    elif ka2_allow_cruise_resume(self.a_cruise, output_a_target_e2e, self.params.get_bool('ExperimentalMode'),
+                                 bool(output_should_stop_e2e)):
       candidates = [c for c in candidates if c[1] != LongitudinalPlanSource.e2e]
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])

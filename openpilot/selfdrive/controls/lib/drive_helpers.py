@@ -22,12 +22,13 @@ def ka2_lead_depart_resume(v_ego: float, brake_pressed: bool, lead_present: bool
   return bool(v_ego < 0.3 and not brake_pressed and lead_present and lead_v_lead > 1.0)
 
 
-def ka2_allow_cruise_resume(a_cruise: float, a_e2e: float, experimental_mode: bool) -> bool:
+def ka2_allow_cruise_resume(a_cruise: float, a_e2e: float, experimental_mode: bool, should_stop_e2e: bool = False) -> bool:
   # KA2: when ExperimentalMode is OFF and the e2e model is not requesting braking
-  # (a_e2e >= 0.0, after curve_offset and accel_boost), let cruise resume to set
-  # speed instead of being capped by a timid e2e candidate. MPC lead following,
-  # negative e2e braking, curve/nav ceilings, and stop signs remain untouched.
-  return bool(not experimental_mode and a_e2e >= 0.0 and a_cruise >= a_e2e)
+  # or a stop (a_e2e >= 0.0 after curve_offset/accel_boost and not should_stop_e2e),
+  # let cruise resume to set speed instead of being capped by a timid e2e candidate.
+  # MPC lead following, negative e2e braking, curve/nav ceilings, and stop signs
+  # remain untouched. (Standstill lead departure is handled by ka2_lead_depart_resume.)
+  return bool(not experimental_mode and not should_stop_e2e and a_e2e >= 0.0 and a_cruise >= a_e2e)
 
 def clamp(val, min_val, max_val):
   clamped_val = float(np.clip(val, min_val, max_val))
