@@ -35,6 +35,7 @@ class CarState(CarStateBase):
     self.is_cruise_latch = False
     self.mads_enabled = False
     self.mads_tick = 0
+    self.camera_acc_missing = 0
     self.cruise_speed = CRUISE_MIN_KPH * CV.KPH_TO_MS
     initial_kph = Params().get("InitialCruiseSpeedKph", return_default=True)
     if initial_kph:
@@ -230,7 +231,7 @@ class CarState(CarStateBase):
 
     # The stock camera ACC we keep engaged cancels itself when the driver brakes and the PCM
     # mirrors that as PCM_BUTTONS.CANCEL on the main bus. With MADS the brake must not disengage.
-    if (bool(cp.vl["PCM_BUTTONS"]["CANCEL"]) or hybrid_cancel) and not (self.mads_enabled and ret.brakePressed):
+    if (bool(cp.vl["PCM_BUTTONS"]["CANCEL"]) or hybrid_cancel) and not (self.mads_enabled and (ret.brakePressed or ret.gasPressed)):
       self.is_cruise_latch = False
 
     if ret.brakePressed and not self.mads_enabled:
@@ -243,7 +244,15 @@ class CarState(CarStateBase):
     ret.cruiseState.standstill = False
     ret.cruiseState.nonAdaptive = False
     ret.cruiseState.enabled = self.is_cruise_latch
-    if not ret.cruiseState.available:
+    # The camera ACC drops out on its own while a pedal is held (gas override, brake to low speed)
+    # and re-arms when carcontroller spoofs RES. With MADS hold the latch through that gap so
+    # longitudinal resumes on pedal release; a persistent camera ACC-off (driver switched ACC off,
+    # or no re-arm) still clears the latch and disengages everything.
+    if ret.cruiseState.available or (self.mads_enabled and (ret.brakePressed or ret.gasPressed)):
+      self.camera_acc_missing = 0
+    else:
+      self.camera_acc_missing += 1
+    if not ret.cruiseState.available and (not self.mads_enabled or self.camera_acc_missing > int(1.0 / DT_CTRL)):
       self.is_cruise_latch = False
 
     self.is_plus_btn_latch = plus_button

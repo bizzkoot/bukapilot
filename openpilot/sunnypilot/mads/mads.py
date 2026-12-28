@@ -145,8 +145,8 @@ class ModularAssistiveDrivingSystem:
       if self.state_machine.state == State.paused:
         self.events_sp.add(EventNameSP.silentLkasEnable)
 
-    self.events.remove(EventName.pcmDisable)
-    self.events.remove(EventName.buttonCancel)
+    # KA2: an ACC-off/cancel disengage must also drop lateral (steering), unlike sunnypilot where
+    # MADS survives it. Only the pedal override event is hidden from MADS so brake/gas keep steering.
     self.events.remove(EventName.pedalPressed)
     self.events.remove(EventName.wrongCruiseMode)
 

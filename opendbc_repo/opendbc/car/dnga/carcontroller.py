@@ -122,6 +122,11 @@ class CarController(CarControllerBase):
       can_sends.append(dnga_buttons(self.packer, 0, 1, 0))
 
   def _update_stock_acc_state(self, enabled, CS, can_sends):
+    # While a pedal is held the panda blocks controls and the camera drops ACC by itself; don't
+    # fight it with 20 Hz RES/SET spoofs, the stock ACC re-arms right after the pedal releases.
+    if CS.out.gasPressed or CS.out.brakePressed:
+      return
+
     if enabled and CS.out.vEgo > STOCK_ACC_ENABLE_MIN_SPEED_MS:
       if CS.stock_acc_engaged:
         self.using_stock_acc = True
