@@ -329,7 +329,7 @@ class SelfdriveD:
       lead_v = float(leads[0].v[0]) if len(leads) and len(leads[0].v) else 0.0
       for alert in self.standstill_alerts.update(
           bool(self.enabled), float(CS.vEgo),
-          bool(self.sm['longitudinalPlan'].shouldStop), lead_prob, lead_v, bool(CS.gasPressed)):
+          bool(self.sm['modelV2'].action.shouldStop), lead_prob, lead_v, bool(CS.gasPressed)):
         if alert == 'green_light' and self.standstill_alert_flags.get('GreenLightAlert', '1') == '1':
           self.events.add(EventName.greenLightAlert)
         elif alert == 'lead_departing' and self.standstill_alert_flags.get('LeadDepartingAlert', '1') == '1':

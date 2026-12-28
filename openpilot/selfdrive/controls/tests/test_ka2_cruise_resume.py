@@ -22,6 +22,11 @@ class TestKa2CruiseResume:
     assert not ka2_allow_cruise_resume(0.8, 0.2, True)
     # e2e requests stop (e.g. red light with no lead) -> keep hold
     assert not ka2_allow_cruise_resume(0.8, 0.0, False, True)
+    # At standstill (v_ego < 0.3) -> disabled so tiny e2e release cannot jump to MPC
+    assert not ka2_allow_cruise_resume(0.8, 0.03, False, False, 0.0)
+    assert not ka2_allow_cruise_resume(0.8, 0.03, False, False, 0.29)
+    # Moving (v_ego >= 0.3) -> enabled
+    assert ka2_allow_cruise_resume(0.8, 0.03, False, False, 0.3)
 
   def test_candidate_selection_preserves_mpc_braking_and_stop_sign(self):
     # Clear road, timid e2e (0.15) vs cruise (0.8) with ExperimentalMode OFF -> cruise wins

@@ -13,8 +13,8 @@ from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed, CurveSpeedC
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
-from openpilot.selfdrive.controls.lib.drive_helpers import (CONTROL_N, get_accel_from_plan, should_stop,
-                                                            ka2_allow_cruise_resume, ka2_lead_depart_resume)
+from openpilot.selfdrive.controls.lib.drive_helpers import (CONTROL_N, Ka2StandstillGate, get_accel_from_plan,
+                                                            should_stop, ka2_allow_cruise_resume)
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.selfdrive.nav.nav_longitudinal import (nav_turn_speed_ceiling, nav_speed_limit_ceiling, nav_stop_sign_request,
                                                         publish_speed_limit_cap)
@@ -44,6 +44,7 @@ class LongitudinalPlanner:
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
     self.csc = CurveSpeedController(dt)
+    self.ka2_standstill_gate = Ka2StandstillGate(dt=dt)
     self.params = Params()
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
@@ -108,6 +109,7 @@ class LongitudinalPlanner:
       self.accel_boost.reset()
       self.curve_speed.reset()
       self.csc.reset()
+      self.ka2_standstill_gate.reset()
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -156,17 +158,29 @@ class LongitudinalPlanner:
     if stop_sign_request is not None:
       candidates.append((stop_sign_request[0], LongitudinalPlanSource.stopSign, stop_sign_request[1]))
 
-    # KA2: with a departing lead at a standstill, drop the e2e candidate so the lead follower resumes
+    # KA2: hold at standstill unless driver presses gas or a lead departure is confirmed.
+    # With no lead present (e.g. red light), require driver gas instead of trusting e2e alone.
     lead = sm['radarState'].leadOne
     cs = sm['carState']
-    if ka2_lead_depart_resume(v_ego, bool(cs.brakePressed), bool(lead.present), float(lead.vLead)):
+    hold_standstill, lead_departing = self.ka2_standstill_gate.update(
+      float(v_ego),
+      bool(cs.brakePressed),
+      bool(cs.gasPressed),
+      bool(lead.present),
+      float(lead.vLeadK),
+      float(lead.dRel),
+    )
+    if lead_departing:
       candidates = [c for c in candidates if c[1] != LongitudinalPlanSource.e2e]
     elif ka2_allow_cruise_resume(self.a_cruise, output_a_target_e2e, self.params.get_bool('ExperimentalMode'),
-                                 bool(output_should_stop_e2e)):
+                                 bool(output_should_stop_e2e), float(v_ego)):
       candidates = [c for c in candidates if c[1] != LongitudinalPlanSource.e2e]
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
+    if hold_standstill:
+      self.output_should_stop = True
+      output_a_target = min(output_a_target, 0.0)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
