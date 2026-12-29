@@ -26,3 +26,5 @@ openpilot/selfdrive/modeld/models/ka2/*.rknn -filter -diff -merge -text
 openpilot/selfdrive/modeld/models/dmonitoring_model.rknn -filter -diff -merge -text
 openpilot/selfdrive/modeld/models/*_tinygrad.pkl -filter -diff -merge -text
 openpilot/selfdrive/assets/sounds/*.wav -filter -diff -merge -text
+openpilot/selfdrive/assets/sounds/events/*.wav -filter -diff -merge -text
+selfdrive/assets/sounds/events/*.wav -filter -diff -merge -text
