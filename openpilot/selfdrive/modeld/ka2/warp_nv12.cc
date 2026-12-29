@@ -34,9 +34,27 @@ void rkr_warp_nv12(const uint8_t *frame, int cam_w, int cam_h, int stride, int u
     std::vector<uint32_t> y_source;
     std::vector<uint32_t> uv_source;
   };
-  static thread_local WarpMap cache;
-  const bool rebuild = !cache.valid || cache.cam_w != cam_w || cache.cam_h != cam_h ||
-    cache.stride != stride || cache.uv_offset != uv_offset || std::memcmp(cache.matrix, M, sizeof(cache.matrix)) != 0;
+  // Keep two cached maps so alternating 'img' and 'big_img' calls on the same
+  // thread do not thrash and rebuild the LUT every frame.
+  static thread_local WarpMap caches[2];
+  static thread_local int next_evict = 0;
+  WarpMap *hit = nullptr;
+  for (int s = 0; s < 2; s++) {
+    WarpMap &c = caches[s];
+    if (c.valid && c.cam_w == cam_w && c.cam_h == cam_h &&
+        c.stride == stride && c.uv_offset == uv_offset &&
+        std::memcmp(c.matrix, M, sizeof(c.matrix)) == 0) {
+      hit = &c;
+      break;
+    }
+  }
+  const bool rebuild = (hit == nullptr);
+  if (rebuild) {
+    int slot = !caches[0].valid ? 0 : (!caches[1].valid ? 1 : next_evict);
+    next_evict = slot ^ 1;
+    hit = &caches[slot];
+  }
+  WarpMap &cache = *hit;
   if (rebuild) {
     cache.y_source.resize(4 * HW);
     cache.uv_source.resize(HW);
