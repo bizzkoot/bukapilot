@@ -19,6 +19,7 @@ except (ImportError, ModuleNotFoundError):
     return {}
 
 HUD_MULTIPLIER = 1.04
+DNGA_DISTANCE_TO_PERSONALITY = {2: 0, 1: 1, 0: 2}  # 1, 2, and 3 bars respectively
 
 ButtonType = structs.CarState.ButtonEvent.Type
 SEC_HOLD_TO_STEP_SPEED = 0.6
@@ -67,6 +68,8 @@ class CarState(CarStateBase):
 
     self.distance_button = 0
     self.distance_val = 2
+    self._gap_personality = None
+    self._params = Params() if CP.openpilotLongitudinalControl else None
     self.camera_bus_valid = False
 
   @staticmethod
@@ -211,6 +214,11 @@ class CarState(CarStateBase):
       camera_available = bool(cp_cam.vl["ACC_CMD_HUD"]["SET_ME_1_2"])
       ret.cruiseState.available = camera_available
       self.distance_val = int(cp_cam.vl["ACC_CMD_HUD"]["FOLLOW_DISTANCE"])
+      if self._params is not None and cp_cam.vl_all["ACC_CMD_HUD"].get("FOLLOW_DISTANCE"):
+        personality = DNGA_DISTANCE_TO_PERSONALITY.get(self.distance_val)
+        if personality is not None and personality != self._gap_personality:
+          self._params.put("LongitudinalPersonality", personality)
+          self._gap_personality = personality
 
     prev_distance_button = self.distance_button
     self.distance_button = cp.vl["BUTTONS"]["DISTANCE_BTN"]

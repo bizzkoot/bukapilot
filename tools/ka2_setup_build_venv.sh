@@ -40,6 +40,15 @@ uv sync --group standalone --python .venv/bin/python
 # SConstruct imports ncurses; it is only in openpilot[tools], not standalone.
 uv pip install --python .venv/bin/python comma-deps-ncurses
 
+# casadi and comma-deps-acados both install casadi/libcasadi.so.3.7. If the older
+# comma-deps-acados copy wins, `import casadi` fails with an undefined symbol and
+# the acados JSON step breaks the build. Reinstall casadi so its own library wins.
+if ! .venv/bin/python -c "import casadi" >/dev/null 2>&1; then
+  echo "casadi import broken (libcasadi collision); reinstalling casadi"
+  uv pip install --python .venv/bin/python --reinstall --no-deps casadi
+fi
+.venv/bin/python -c "import casadi" || { echo "casadi still unusable" >&2; exit 1; }
+
 # cereal gen is Cap'n Proto 1.0.2; comma-deps-capnproto wheel ships 1.0.1.
 # KA2 images usually have matching headers/tools/libs under /usr/local (1.0.x).
 CAPNP_PKG="$ROOT/.venv/lib/python3.12/site-packages/capnproto/install"

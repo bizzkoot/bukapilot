@@ -19,6 +19,11 @@ function agnos_init {
     sudo chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
   fi
 
+  if [ -f /KA2 ]; then
+    # mark the current boot slot successful so the bootloader does not fall back
+    sudo /boot/abctl mark-successful || true
+  fi
+
   # Check whether this device needs its platform's AGNOS image.
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
     if [ -f /KA2 ]; then
@@ -98,7 +103,10 @@ function launch {
           # Releases before the nested openpilot/ move may need the new
           # platform manifest checked with the updater from the old checkout.
           if [ -f /KA2 ]; then
-            OLD_AGNOS_PY="/data/safe_staging/old_openpilot/system/hardware/ka2/agnos.py"
+            OLD_AGNOS_PY="/data/safe_staging/old_openpilot/openpilot/common/hardware/ka2/agnos.py"
+            if [ ! -x "$OLD_AGNOS_PY" ]; then
+              OLD_AGNOS_PY="/data/safe_staging/old_openpilot/system/hardware/ka2/agnos.py"
+            fi
             NEW_MANIFEST="$DIR/openpilot/common/hardware/ka2/agnos.json"
             if [ -x "$OLD_AGNOS_PY" ] && "$OLD_AGNOS_PY" --verify "$NEW_MANIFEST"; then
               sudo reboot || true
