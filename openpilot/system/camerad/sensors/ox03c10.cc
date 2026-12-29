@@ -1,11 +1,6 @@
 #include <cmath>
 
-<<<<<<<< HEAD:openpilot/system/camerad/sensor/ox03c10.cc
-#include "system/camerad/sensor/sensor.h"
-========
 #include "system/camerad/sensors/sensor.h"
-#include <media/msm_camsensor_sdk.h>
->>>>>>>> 5df3948e31e94c423a7402d06a19d7c3cf64383d:openpilot/system/camerad/sensors/ox03c10.cc
 
 namespace {
 

@@ -10,17 +10,12 @@
 #include "media/cam_isp.h"
 #include "media/cam_sensor.h"
 
-<<<<<<<< HEAD:openpilot/system/camerad/sensor/sensor.h
-#include "cereal/gen/cpp/log.capnp.h"
-#include "system/camerad/sensor/ox03c10_registers.h"
-
-// CSI-2 data type for the OX03C10 RAW12 stream.
-constexpr uint32_t kCsi2Raw12 = 0x2C;
-========
 #include "openpilot/cereal/gen/cpp/log.capnp.h"
 #include "system/camerad/sensors/ox03c10_registers.h"
 #include "system/camerad/sensors/os04c10_registers.h"
->>>>>>>> 5df3948e31e94c423a7402d06a19d7c3cf64383d:openpilot/system/camerad/sensors/sensor.h
+
+// CSI-2 data type for the OX03C10 RAW12 stream.
+constexpr uint32_t kCsi2Raw12 = 0x2C;
 
 #define ANALOG_GAIN_MAX_CNT 55
 
@@ -117,10 +112,8 @@ class OX03C10 : public SensorInfo {
 public:
   OX03C10();
   std::vector<i2c_random_wr_payload> getExposureRegisters(int exposure_time, int new_exp_g, bool dc_gain_enabled) const override;
-<<<<<<<< HEAD:openpilot/system/camerad/sensor/sensor.h
   int getExposureRegisters(int exposure_time, int new_exp_g, bool dc_gain_enabled,
                            i2c_random_wr_payload *out, int capacity) const override;
-========
   float getExposureScore(float desired_ev, int exp_t, int exp_g_idx, float exp_gain, int gain_idx) const override;
   int getSlaveAddress(int port) const override;
 };
@@ -129,7 +122,6 @@ class OS04C10 : public SensorInfo {
 public:
   OS04C10();
   std::vector<i2c_random_wr_payload> getExposureRegisters(int exposure_time, int new_exp_g, bool dc_gain_enabled) const override;
->>>>>>>> 5df3948e31e94c423a7402d06a19d7c3cf64383d:openpilot/system/camerad/sensors/sensor.h
   float getExposureScore(float desired_ev, int exp_t, int exp_g_idx, float exp_gain, int gain_idx) const override;
   int getSlaveAddress(int port) const override;
 };
