@@ -366,7 +366,7 @@ def _load_cpu_warp():
   """Load rkr_warp_nv12 (2-slot cached CPU LUT warp) from librknn_runner.so if available."""
   if not KA2 or os.getenv('KA2_CPU_WARP', '1').strip() == '0':
     return None
-  lib_path = MODELS_DIR.parent / 'ka2' / 'librknn_runner.so'
+  lib_path = MODELS_DIR.parent / 'librknn_runner.so'  # same lib ka2_split.py loads
   if not lib_path.exists():
     return None
   try:
