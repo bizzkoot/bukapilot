@@ -93,7 +93,7 @@ if device == 'KA2':
     lenv.Library(name, [f'runners/{name}.cc'], LIBS=['rknnrt'], RPATH=rknn_rpath)
   kenv = lenv.Clone()
   kenv['CXXFLAGS'] = [f for f in kenv['CXXFLAGS'] if f != '-Werror'] + ['-O3', '-mcpu=cortex-a76', '-ffp-contract=off']
-  kenv.SharedLibrary('librknn_runner', ['ka2/rknn_runner.cc'], LIBS=['rknnrt'], SHLIBPREFIX='')
+  kenv.SharedLibrary('librknn_runner', ['ka2/rknn_runner.cc', 'ka2/warp_nv12.cc'], LIBS=['rknnrt'], SHLIBPREFIX='')
 
 if not ka2_skip_tinygrad and driving_onnx_ok and dm_onnx_ok:
   model_w, model_h = MEDMODEL_INPUT_SIZE

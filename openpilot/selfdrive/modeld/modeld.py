@@ -362,12 +362,30 @@ class ModelState:
     self.prev_desire[:] = 0
 
 
+def _load_cpu_warp():
+  """Load rkr_warp_nv12 (2-slot cached CPU LUT warp) from librknn_runner.so if available."""
+  if not KA2 or os.getenv('KA2_CPU_WARP', '1').strip() == '0':
+    return None
+  lib_path = MODELS_DIR.parent / 'ka2' / 'librknn_runner.so'
+  if not lib_path.exists():
+    return None
+  try:
+    lib = ctypes.CDLL(str(lib_path))
+    fn = lib.rkr_warp_nv12
+    fn.restype = None
+    fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                   ctypes.c_void_p, ctypes.c_void_p]
+    return fn
+  except Exception:
+    cloudlog.warning("modeld: rkr_warp_nv12 unavailable in %s; falling back to GPU CL warp", lib_path)
+    return None
+
+
 class ModelStateRKNN(ModelState):
   """Driving model state using the RKNN NPU runner (KA2 openpilot 1.0 supercombo)."""
 
   def __init__(self, cam_w: int, cam_h: int, rknn_path):
     from openpilot.selfdrive.modeld.ka2_driving import DrivingRKNN
-    self.image_cache = ka2_image_cache() if KA2 else None
     meta_path = MODELS_DIR / 'driving_rknn_metadata.json'
     if meta_path.exists():
       self.model_device = model_device(False)
@@ -379,13 +397,26 @@ class ModelStateRKNN(ModelState):
     self.vision_input_names = ('img', 'big_img')
     self.prev_desire = np.zeros(ModelConstants.DESIRE_LEN, dtype=np.float32)
     self.chestnut = False
+    self.cam_w, self.cam_h = cam_w, cam_h
 
     stride, y_height, uv_height, _ = get_nv12_info(cam_w, cam_h)
+    self.frame_stride = stride
+    self.frame_uv_offset = stride * y_height
     self.frame_copy_size = stride * (y_height + uv_height)
-    self.pack_warp_inputs()
-    with open(MODELS_DIR / f'driving_warp_{cam_w}x{cam_h}_tinygrad.pkl', 'rb') as f:
-      self.run_warp = pickle.load(f)['run']
-    self.run_warp.captured._linear = lower_and_compile(self.run_warp.captured._linear)
+    self.packed_input = None
+    self.image_cache = None
+    self._cpu_warp = _load_cpu_warp()
+    if self._cpu_warp is not None:
+      self._cpu_warp_out = np.zeros((2, 6, 128, 256), dtype=np.uint8)
+      self._cpu_warp_m = np.zeros((2, 3, 3), dtype=np.float32)
+      cloudlog.warning("modeld: using KA2 CPU LUT warp (rkr_warp_nv12, 2-slot cache)")
+    else:
+      self.image_cache = ka2_image_cache() if KA2 else None
+      self.pack_warp_inputs()
+      with open(MODELS_DIR / f'driving_warp_{cam_w}x{cam_h}_tinygrad.pkl', 'rb') as f:
+        self.run_warp = pickle.load(f)['run']
+      self.run_warp.captured._linear = lower_and_compile(self.run_warp.captured._linear)
+      cloudlog.warning("modeld: using KA2 GPU OpenCL tinygrad warp")
     self.parser = Parser()
     # Default to NPU cores 0+1 (3) so driving and driver monitoring (core 2) stay disjoint.
     core_mask = int(os.getenv('RKNN_DRIVING_CORE_MASK', '3'))
@@ -424,31 +455,41 @@ class ModelStateRKNN(ModelState):
 
   def run(self, bufs: Mapping[str, VisionBuf | np.ndarray], transforms: dict[str, np.ndarray],
           inputs: dict[str, np.ndarray], after_enqueue: Callable[[], None] | None = None) -> dict[str, np.ndarray]:
-    for i, key in enumerate(self.vision_input_names):
-      self.npy['tfm'][i] = transforms[key]
-
     inputs['desire_pulse'][0] = 0
     self.desire_fp16[:] = np.where(inputs['desire_pulse'] - self.prev_desire > .99, inputs['desire_pulse'], 0)
     self.prev_desire[:] = inputs['desire_pulse']
     self.traffic_fp16[:] = inputs['traffic_convention']
     self.action_fp16[:] = inputs['action_t']
 
-    self.upload_frames(bufs)
-    if self.image_cache is not None:
-      self.image_cache.ka2_cache_enable(1)
-    try:
-      new_img = self.run_warp(**self.warp_inputs)
-    finally:
+    if self._cpu_warp is not None:
+      for i, key in enumerate(self.vision_input_names):
+        buf = bufs[key]
+        if isinstance(buf, np.ndarray):
+          data, w, h, stride, uv_offset = buf, self.cam_w, self.cam_h, self.frame_stride, self.frame_uv_offset
+        else:
+          data, w, h, stride, uv_offset = np.frombuffer(buf.data, dtype=np.uint8), buf.width, buf.height, buf.stride, buf.uv_offset
+        self._cpu_warp_m[i] = transforms[key]
+        self._cpu_warp(data.ctypes.data, w, h, stride, uv_offset, self._cpu_warp_m[i].ctypes.data, self._cpu_warp_out[i].ctypes.data)
+      new_img_u8 = self._cpu_warp_out
+    else:
+      for i, key in enumerate(self.vision_input_names):
+        self.npy['tfm'][i] = transforms[key]
+      self.upload_frames(bufs)
       if self.image_cache is not None:
-        self.image_cache.ka2_cache_enable(0)
-    new_img_u8 = new_img.numpy()
-    if self.model_device == 'CL':
-      # Complete pending uploads and release their host views (CLDevice.pending_copyin).
-      Device[self.model_device].synchronize()
+        self.image_cache.ka2_cache_enable(1)
+      try:
+        new_img = self.run_warp(**self.warp_inputs)
+      finally:
+        if self.image_cache is not None:
+          self.image_cache.ka2_cache_enable(0)
+      new_img_u8 = np.ascontiguousarray(new_img.numpy())
+      if self.model_device == 'CL':
+        # Complete pending uploads and release their host views (CLDevice.pending_copyin).
+        Device[self.model_device].synchronize()
     if after_enqueue is not None:
       after_enqueue()
 
-    model_output = self.rknn.run(np.ascontiguousarray(new_img_u8), self.desire_fp16, self.traffic_fp16, self.action_fp16)
+    model_output = self.rknn.run(new_img_u8, self.desire_fp16, self.traffic_fp16, self.action_fp16)
     outputs_dict = self.parser.parse_outputs(self.slice_outputs(model_output, self.output_slices))
     if SEND_RAW_PRED:
       outputs_dict['raw_pred'] = model_output.copy()
@@ -459,7 +500,8 @@ class ModelStateRKNN(ModelState):
     eye = np.eye(3, dtype=np.float32)
     dims = {'desire_pulse': ModelConstants.DESIRE_LEN, 'traffic_convention': 2, 'action_t': 2}
     self.run(dummy_frames, dict.fromkeys(self.vision_input_names, eye), {k: np.zeros(v, dtype=np.float32) for k, v in dims.items()})
-    self.packed_input[:] = 0
+    if self.packed_input is not None:
+      self.packed_input[:] = 0
     self.rknn.reset_state()
     self.prev_desire[:] = 0
 
