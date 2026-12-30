@@ -19,6 +19,7 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.selfdrive.nav.nav_longitudinal import (nav_turn_speed_ceiling, nav_speed_limit_ceiling, nav_stop_sign_request,
                                                         publish_speed_limit_cap)
 from openpilot.common.swaglog import cloudlog
+from openpilot.common.ka2_lat_tune import long_follow_time, long_jerk_scale, read_lat_tune_cached
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -117,13 +118,14 @@ class LongitudinalPlanner:
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
-    self.mpc.set_weights(prev_accel_constraint, personality=personality)
+    tune = read_lat_tune_cached()   # 1 s TTL: this runs at 20 Hz
+    self.mpc.set_weights(prev_accel_constraint, personality=personality, jerk_scale=long_jerk_scale(tune))
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
-      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality)
+      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality, t_follow=long_follow_time(tune))
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
-      self.mpc.update(None, sm['radarState'], personality=personality)
+      self.mpc.update(None, sm['radarState'], personality=personality, t_follow=long_follow_time(tune))
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)

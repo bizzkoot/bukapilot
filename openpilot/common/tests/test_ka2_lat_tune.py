@@ -43,6 +43,28 @@ class TestKa2LatTune(ut.TestCase):
     self.assertEqual(t.clamp_highway_smoothing("garbage"), "0")
     self.assertEqual(t.clamp_highway_smoothing(None), "0")
 
+  def test_longitudinal_keys(self):
+    self.assertEqual(t.clamp_long_jerk_pct("100"), "100")
+    self.assertEqual(t.clamp_long_jerk_pct("25"), "25")
+    self.assertEqual(t.clamp_long_jerk_pct("200"), "200")
+    self.assertEqual(t.clamp_long_jerk_pct("300"), "100")   # out of range -> stock
+    self.assertEqual(t.clamp_long_jerk_pct("garbage"), "100")
+    self.assertEqual(t.clamp_long_follow_s("0"), "0")        # unset = personality default
+    self.assertEqual(t.clamp_long_follow_s("1.45"), "1.45")
+    self.assertEqual(t.clamp_long_follow_s("0.5"), "0.50")
+    self.assertEqual(t.clamp_long_follow_s("5"), "0")        # out of range -> default
+    self.assertEqual(t.clamp_long_follow_s("junk"), "0")
+
+  def test_longitudinal_scales(self):
+    self.assertEqual(t.long_jerk_scale({}), 1.0)
+    self.assertEqual(t.long_jerk_scale({"LongJerkPct": "100"}), 1.0)
+    self.assertAlmostEqual(t.long_jerk_scale({"LongJerkPct": "50"}), 0.5)
+    self.assertEqual(t.long_jerk_scale({"LongJerkPct": "300"}), 1.0)   # out of range -> stock
+    self.assertIsNone(t.long_follow_time({}))
+    self.assertIsNone(t.long_follow_time({"LongFollowTimeS": "0"}))
+    self.assertAlmostEqual(t.long_follow_time({"LongFollowTimeS": "1.20"}), 1.20)
+    self.assertIsNone(t.long_follow_time({"LongFollowTimeS": "9"}))
+
   def test_cached_read_honours_ttl(self):
     calls = []
     original = t.read_lat_tune

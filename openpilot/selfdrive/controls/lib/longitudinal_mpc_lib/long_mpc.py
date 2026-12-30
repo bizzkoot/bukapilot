@@ -81,6 +81,17 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 
+def get_cost_weights(prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard,
+                     jerk_scale=None, danger_scale=None):
+  """MPC cost weights. jerk_scale / danger_scale are multipliers on the stock values (None = stock)."""
+  jerk_factor = get_jerk_factor(personality) * (1.0 if jerk_scale is None else jerk_scale)
+  a_change_cost = A_CHANGE_COST if prev_accel_constraint else 0
+  cost_weights = [X_EGO_OBSTACLE_COST, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST]
+  danger_cost = DANGER_ZONE_COST if danger_scale is None else DANGER_ZONE_COST * danger_scale
+  constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, danger_cost]
+  return cost_weights, constraint_cost_weights
+
+
 def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
   return (v_lead**2) / (2 * brake)
 
@@ -264,11 +275,10 @@ class LongitudinalMpc:
     for i in range(N):
       self.solver.cost_set(i, 'Zl', Zl)
 
-  def set_weights(self, prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard):
-    jerk_factor = get_jerk_factor(personality)
-    a_change_cost = A_CHANGE_COST if prev_accel_constraint else 0
-    cost_weights = [X_EGO_OBSTACLE_COST, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST]
-    constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, DANGER_ZONE_COST]
+  def set_weights(self, prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard,
+                  jerk_scale=None, danger_scale=None):
+    cost_weights, constraint_cost_weights = get_cost_weights(prev_accel_constraint, personality,
+                                                             jerk_scale, danger_scale)
     self.set_cost_weights(cost_weights, constraint_cost_weights)
 
   def set_cur_state(self, v, a):
@@ -330,8 +340,8 @@ class LongitudinalMpc:
 
     return radar_xv
 
-  def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard):
-    t_follow = get_T_FOLLOW(personality)
+  def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard, t_follow=None):
+    t_follow = get_T_FOLLOW(personality) if t_follow is None else t_follow
 
     lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, radarstate.leadOne)
     lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, radarstate.leadTwo)

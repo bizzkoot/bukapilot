@@ -7,6 +7,8 @@ TUNE_PATH = "/data/params/ka2_lat_tune.json"
 ALLOWED_LOOKAHEAD = (0.0, 0.1, 0.2, 0.3)
 ALLOWED_DELTA_UP = (3, 4, 5, 6)
 ALLOWED_HIGHWAY_SMOOTHING = (0, 100)   # percent; 0 = off
+ALLOWED_LONG_JERK_PCT = (25, 200)      # percent of stock jerk cost; 100 = stock
+ALLOWED_LONG_FOLLOW_S = (0.5, 3.0)     # s; 0 = use the personality default
 
 # KA2 fork settings that must not need a params registry rebuild live here too.
 BOOL_KEYS = ("GreenLightAlert", "LeadDepartingAlert", "SharpCurveAlert", "SpeedLimitControllerEnabled", "StopSignStopsEnabled", "MadsEnabled")
@@ -59,6 +61,44 @@ def clamp_highway_smoothing(raw) -> str:
   return str(value) if lo <= value <= hi else "0"
 
 
+def clamp_long_jerk_pct(raw) -> str:
+  # Out-of-range falls back to 100 (stock), so a junk value cannot change braking feel.
+  try:
+    value = int(round(float(raw)))
+  except (TypeError, ValueError):
+    return "100"
+  lo, hi = ALLOWED_LONG_JERK_PCT
+  return str(value) if lo <= value <= hi else "100"
+
+
+def clamp_long_follow_s(raw) -> str:
+  # "0" means unset (personality default); out-of-range also falls back to it.
+  try:
+    value = float(raw)
+  except (TypeError, ValueError):
+    return "0"
+  lo, hi = ALLOWED_LONG_FOLLOW_S
+  return f"{value:.2f}" if lo <= value <= hi else "0"
+
+
+def long_jerk_scale(settings: dict[str, str]) -> float:
+  try:
+    pct = float(settings.get("LongJerkPct", "100"))
+  except (TypeError, ValueError):
+    return 1.0
+  lo, hi = ALLOWED_LONG_JERK_PCT
+  return pct / 100.0 if lo <= pct <= hi else 1.0
+
+
+def long_follow_time(settings: dict[str, str]) -> float | None:
+  try:
+    value = float(settings.get("LongFollowTimeS", "0"))
+  except (TypeError, ValueError):
+    return None
+  lo, hi = ALLOWED_LONG_FOLLOW_S
+  return value if lo <= value <= hi else None
+
+
 def read_lat_tune() -> dict[str, str]:
   data = {}
   try:
@@ -76,6 +116,8 @@ def read_lat_tune() -> dict[str, str]:
     out[key] = clamp_bool(data.get(key, BOOL_DEFAULTS.get(key, "1")))
   out["SpeedLimitOffsetKph"] = clamp_offset_kph(data.get("SpeedLimitOffsetKph", "0"))
   out["HighwaySmoothingLevel"] = clamp_highway_smoothing(data.get("HighwaySmoothingLevel", "0"))
+  out["LongJerkPct"] = clamp_long_jerk_pct(data.get("LongJerkPct", "100"))
+  out["LongFollowTimeS"] = clamp_long_follow_s(data.get("LongFollowTimeS", "0"))
   return out
 
 
@@ -101,6 +143,10 @@ def write_lat_tune(updates: dict) -> dict[str, str]:
     current["SpeedLimitOffsetKph"] = clamp_offset_kph(updates["SpeedLimitOffsetKph"])
   if "HighwaySmoothingLevel" in updates and updates["HighwaySmoothingLevel"] is not None:
     current["HighwaySmoothingLevel"] = clamp_highway_smoothing(updates["HighwaySmoothingLevel"])
+  if "LongJerkPct" in updates and updates["LongJerkPct"] is not None:
+    current["LongJerkPct"] = clamp_long_jerk_pct(updates["LongJerkPct"])
+  if "LongFollowTimeS" in updates and updates["LongFollowTimeS"] is not None:
+    current["LongFollowTimeS"] = clamp_long_follow_s(updates["LongFollowTimeS"])
 
   parent = os.path.dirname(TUNE_PATH)
   os.makedirs(parent, exist_ok=True)
