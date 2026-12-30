@@ -38,7 +38,7 @@ class TestKa2LatTune(ut.TestCase):
   def test_clamp_highway_smoothing(self):
     self.assertEqual(t.clamp_highway_smoothing("0"), "0")      # off
     self.assertEqual(t.clamp_highway_smoothing("100"), "100")  # strongest
-    self.assertEqual(t.clamp_highway_smoothing("150"), "100")  # clamps to max
+    self.assertEqual(t.clamp_highway_smoothing("150"), "0")    # out of range -> off (fail safe)
     self.assertEqual(t.clamp_highway_smoothing("-5"), "0")     # clamps to off
     self.assertEqual(t.clamp_highway_smoothing("garbage"), "0")
     self.assertEqual(t.clamp_highway_smoothing(None), "0")

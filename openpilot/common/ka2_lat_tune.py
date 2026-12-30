@@ -49,12 +49,14 @@ def clamp_delta_up(raw) -> str:
 
 
 def clamp_highway_smoothing(raw) -> str:
+  # Out-of-range falls back to 0 (off), matching read_gain(): a junk value must not
+  # silently enable the strongest smoothing.
   try:
     value = int(round(float(raw)))
   except (TypeError, ValueError):
     return "0"
   lo, hi = ALLOWED_HIGHWAY_SMOOTHING
-  return str(max(lo, min(hi, value)))
+  return str(value) if lo <= value <= hi else "0"
 
 
 def read_lat_tune() -> dict[str, str]:

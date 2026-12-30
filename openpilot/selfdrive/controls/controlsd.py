@@ -47,6 +47,10 @@ class Controls:
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
 
     self.steer_limited_by_safety = False
+    # DNGA's STEER_DELTA_UP rate limiter trips the 1e-2 steer_limited_by_safety test on ~45 % of
+    # frames, which would pin the highway shaper's limit_recovery at 0. Only real authority
+    # saturation (output pinned at STEER_MAX) means the car cannot deliver the request.
+    self.steer_authority_limited = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
     self.highway_gain = HighwayCorrectionGain()
@@ -138,7 +142,7 @@ class Controls:
                           model_v2.meta.laneChangeState != LaneChangeState.off)
     new_desired_curvature = self.highway_gain.update(
       new_desired_curvature, CS.vEgo, CC.latActive, read_highway_gain(read_lat_tune_cached()), highway_bypass,
-      self.highway_gain.predict(model_v2), steering_limited=self.steer_limited_by_safety, actuator_delay_s=lat_delay)
+      self.highway_gain.predict(model_v2), steering_limited=self.steer_authority_limited, actuator_delay_s=lat_delay)
 
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
 
@@ -198,6 +202,7 @@ class Controls:
                                               STEER_ANGLE_SATURATION_THRESHOLD
       else:
         self.steer_limited_by_safety = abs(CC.actuators.torque - CO.actuatorsOutput.torque) > 1e-2
+        self.steer_authority_limited = abs(CO.actuatorsOutput.torque) >= 0.98
 
     # TODO: both controlsState and carControl valids should be set by
     #       sm.all_checks(), but this creates a circular dependency
