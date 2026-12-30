@@ -56,7 +56,8 @@ def create_accel_command(packer, set_speed, acc_rdy, enabled, is_lead, des_speed
   return packer.make_can_msg("ACC_CMD_HUD", CANBUS.main_bus, values)
 
 
-def create_hud(packer, lkas_rdy, enabled, llane_visible, rlane_visible, ldw, fcw, aeb, front_depart, ldp_off, fcw_off):
+def create_hud(packer, lkas_rdy, enabled, llane_visible, rlane_visible, ldw, fcw, aeb, front_depart, ldp_off, fcw_off,
+               hold_warning=False):
   values = {
     "LKAS_SET": lkas_rdy,
     "LKAS_ENGAGED": enabled,
@@ -69,6 +70,7 @@ def create_hud(packer, lkas_rdy, enabled, llane_visible, rlane_visible, ldw, fcw
     "AEB_BRAKE": aeb,
     "FRONT_DEPART": front_depart,
     "FCW_DISABLE": fcw_off,
+    "HOLD_WARNING": hold_warning,
   }
   return packer.make_can_msg("LKAS_HUD", CANBUS.main_bus, values)
 

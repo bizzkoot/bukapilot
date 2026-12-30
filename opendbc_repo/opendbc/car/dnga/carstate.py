@@ -54,6 +54,7 @@ class CarState(CarStateBase):
     self.stock_lkc_off = True
     self.stock_fcw_off = True
     self.lkas_rdy = True
+    self.hold_warning = False   # stock camera "hold steering wheel" prompt, echoed back to the cluster
     self.lkas_latch = True
     self.lkas_btn_rising_edge_seen = False
     self.stock_acc_engaged = False
@@ -201,6 +202,7 @@ class CarState(CarStateBase):
       self.stock_lkc_off = bool(cp_cam.vl["LKAS_HUD"]["LDA_OFF"])
       self.lkas_rdy = bool(cp_cam.vl["LKAS_HUD"]["LKAS_SET"])
       self.stock_fcw_off = bool(cp_cam.vl["LKAS_HUD"]["FCW_DISABLE"])
+      self.hold_warning = bool(cp_cam.vl["LKAS_HUD"]["HOLD_WARNING"])
 
       self.stock_acc_cmd = cp_cam.vl["ACC_CMD_HUD"]["ACC_CMD"]
       self.stock_acc_engaged = self.stock_acc_cmd > 0

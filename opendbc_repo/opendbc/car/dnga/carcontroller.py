@@ -232,6 +232,7 @@ class CarController(CarControllerBase):
           CS.frontDepartWarning,
           CS.stock_lkc_off,
           CS.stock_fcw_off,
+          CS.hold_warning,
         )
       )
 
