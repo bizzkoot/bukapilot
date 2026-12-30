@@ -39,6 +39,10 @@ class StopSignController:
       return None
 
     if distance > self.approach_m:
+      # Sign out of range again (jitter, route change, a different sign ahead): drop the
+      # command and any latched hold, or re-entry would resume _hold (-max_decel) from
+      # up to approach_m away.
+      self.reset()
       return None
 
     remaining = distance - self.offset_m

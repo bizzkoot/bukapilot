@@ -38,6 +38,17 @@ class TestStopSignController(unittest.TestCase):
     self.assertIsNone(self.c.update(8.0, 500.0))         # passed it -> idle
     self.assertIsNotNone(self.c.update(15.0, 50.0))      # next sign acts again
 
+  def test_far_again_clears_a_latched_hold_and_the_ramp_state(self):
+    self.c.update(0.0, 2.4)                     # latches 'holding'
+    self.assertEqual(self.c.state, 'holding')
+    self.assertIsNone(self.c.update(0.0, 200.0))   # out of range again
+    self.assertEqual(self.c.state, 'idle')
+    self.assertEqual(self.c.a_cmd, 0.0)
+    # a sign that comes back inside approach restarts the approach, not a hold slam
+    out = self.c.update(15.0, 60.0)
+    self.assertFalse(out[1])
+    self.assertGreater(out[0], -0.5)
+
   def test_resets_when_sign_disappears(self):
     self.c.update(15.0, 50.0)
     self.assertIsNone(self.c.update(15.0, -1.0))
