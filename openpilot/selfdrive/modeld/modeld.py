@@ -505,6 +505,11 @@ class ModelStateRKNN(ModelState):
     self.rknn.reset_state()
     self.prev_desire[:] = 0
 
+  @property
+  def timing_ms(self) -> dict:
+    return {'vision': round(float(getattr(self.rknn, 'last_vision_ms', 0.0)), 2),
+            'policy': round(float(getattr(self.rknn, 'last_policy_ms', 0.0)), 2)}
+
 
 def _sha256_file(path) -> str:
   h = hashlib.sha256()
@@ -755,14 +760,22 @@ def main(demo=False):
         calib_roll_deg = calib_pitch_deg = calib_yaw_deg = float('nan')
         calib_status = "unseen"
         calib_perc = -1.0
+      timing = getattr(model, 'timing_ms', None) or {}
       cloudlog.warning(
         "modeld offset_diag drive_path_offset_m=%.2f baseline_pix=%.1f warp_main_pix=%.3f warp_extra_pix=%.3f "
         "calib_yaw_deg=%.3f calib_pitch_deg=%.3f calib_roll_deg=%.3f calib_status=%s calib_perc=%.0f "
-        "main_wide=%d extra=%d",
+        "main_wide=%d extra=%d vision_ms=%.2f policy_ms=%.2f",
         drive_path_offset, base_x, main_pix, extra_pix,
         calib_yaw_deg, calib_pitch_deg, calib_roll_deg, calib_status, calib_perc,
         int(main_wide_camera), int(use_extra_client),
+        timing.get('vision', 0.0), timing.get('policy', 0.0),
       )
+      if KA2 and timing:
+        try:
+          from openpilot.common.ka2_modeld_state import write as write_modeld_state
+          write_modeld_state({"visionMs": timing.get('vision', 0.0), "policyMs": timing.get('policy', 0.0)})
+        except Exception:
+          cloudlog.exception("ka2_modeld_state timing write failed")
 
     traffic_convention = np.zeros(2)
     traffic_convention[int(is_rhd)] = 1

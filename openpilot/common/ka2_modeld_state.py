@@ -9,7 +9,8 @@ import os
 import tempfile
 
 STATE_PATH = "/data/params/ka2_modeld_state.json"
-DEFAULT = {"backend": "", "model": "", "sha256": "", "loadSeconds": 0.0, "droppedFrames": 0}
+DEFAULT = {"backend": "", "model": "", "sha256": "", "loadSeconds": 0.0, "droppedFrames": 0,
+           "visionMs": 0.0, "policyMs": 0.0}
 
 
 def _parse(raw: dict) -> dict:
@@ -24,12 +25,20 @@ def _parse(raw: dict) -> dict:
     dropped = int(raw.get("droppedFrames", 0) or 0)
   except (TypeError, ValueError, OverflowError):
     dropped = 0
+  def _ms(key: str) -> float:
+    try:
+      val = float(raw.get(key, 0.0) or 0.0)
+    except (TypeError, ValueError, OverflowError):
+      val = 0.0
+    return round(max(0.0, val), 2)
   return {
     "backend": _text("backend", 32),
     "model": _text("model", 96),
     "sha256": _text("sha256", 64),
     "loadSeconds": round(max(0.0, load), 2),
     "droppedFrames": max(0, dropped),
+    "visionMs": _ms("visionMs"),
+    "policyMs": _ms("policyMs"),
   }
 
 

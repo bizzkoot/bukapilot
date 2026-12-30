@@ -6,6 +6,8 @@ manages the 5-frame image ring / desire / feature histories in Python.
 """
 import ctypes as ct
 import gzip
+import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -43,6 +45,8 @@ def _load_lib() -> ct.CDLL:
   lib.rkr_last_run_us.restype, lib.rkr_last_run_us.argtypes = ct.c_int64, [vp]
   lib.rkr_driver_version.restype, lib.rkr_driver_version.argtypes = cp, [vp]
   lib.rkr_close.restype, lib.rkr_close.argtypes = None, [vp]
+  lib.rkr_set_u8_lut.restype, lib.rkr_set_u8_lut.argtypes = None, [vp, i, vp, vp]
+  lib.rkr_warp_dm.restype, lib.rkr_warp_dm.argtypes = None, [vp, i, i, i, vp, vp]
   return lib
 
 
@@ -97,15 +101,22 @@ class SplitDrivingRKNN:
   def __init__(self, models_dir: Path, core_mask: int = 3):
     vision_path = models_dir / 'vision_fp16.rknn.gz'
     policy_path = models_dir / 'policy_additive_mask.rknn.gz'
+    meta = json.loads((models_dir / 'metadata.json').read_text())
+    self.output_size = int(meta['output_size'])
+    assert self.output_size == 2580, self.output_size
+    assert max(v[1] for v in meta['output_slices'].values()) <= self.output_size
     self.lib = _load_lib()
-    self.vision = _NpuModel(self.lib, vision_path, core_mask)
-    self.policy = _NpuModel(self.lib, policy_path, core_mask)
+    vision_mask = int(os.getenv('KA2_NPU_MASK_VISION', str(core_mask)))
+    policy_mask = int(os.getenv('KA2_NPU_MASK_POLICY', str(core_mask)))
+    self.vision = _NpuModel(self.lib, vision_path, vision_mask)
+    self.policy = _NpuModel(self.lib, policy_path, policy_mask)
     self.driver_version = self.lib.rkr_driver_version(self.vision.h).decode()
     assert set(self.vision.inputs) == {'_unsafe_view', '_unsafe_view_1'}, self.vision.inputs
     assert set(self.policy.inputs) == {'mean_1', 'view_1', 'traffic_convention', 'action_t', 'view_2'}, self.policy.inputs
     assert self.vision.outputs['mean_1'].size == FEAT_LEN
     assert set(self.policy.outputs) == {'outputs', 'unsqueeze_8'}, self.policy.outputs
     assert self.policy.outputs['unsqueeze_8'].size == FEAT_LEN
+    assert self.policy.outputs['outputs'].size == self.output_size
 
     self.img_ring = np.zeros((2, IMG_HIST, 6, 128, 256), dtype=np.uint8)
     self.img_pos = IMG_HIST - 1

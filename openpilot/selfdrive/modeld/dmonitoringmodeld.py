@@ -24,6 +24,7 @@ SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 MODEL_PKL_PATH = MODELS_DIR / 'dmonitoring_model_tinygrad.pkl'
 METADATA_PATH = MODELS_DIR / 'dmonitoring_model_metadata.pkl'
 DMONITORING_RKNN_PATH = MODELS_DIR / 'dmonitoring_model.rknn'
+DMONITORING_RKNN2_PATH = MODELS_DIR / 'ka2' / 'dmonitoring_fp16.rknn.gz'
 
 
 def _use_rknn_dmonitoring() -> bool:
@@ -211,8 +212,17 @@ def main():
   cloudlog.warning(f"connected with buffer size: {vipc_client.buffer_len}")
 
   if _use_rknn_dmonitoring():
-    cloudlog.warning("using RKNN dmonitoring backend")
-    model = ModelStateRKNN(cam_w, cam_h)
+    model = None
+    if KA2 and os.getenv('KA2_DM_LEGACY', '0').strip() != '1' and DMONITORING_RKNN2_PATH.exists():
+      try:
+        from openpilot.selfdrive.modeld.ka2_dm import DMonitoringRKNN
+        cloudlog.warning("using KA2 RKNN dmonitoring backend (dmonitoring_fp16.rknn.gz)")
+        model = DMonitoringRKNN(cam_w, cam_h)
+      except Exception:
+        cloudlog.exception("KA2 RKNN dmonitoring backend failed, falling back to legacy RKNN")
+    if model is None:
+      cloudlog.warning("using RKNN dmonitoring backend")
+      model = ModelStateRKNN(cam_w, cam_h)
   else:
     cloudlog.warning("using upstream Tinygrad dmonitoring backend")
     model = ModelState(cam_w, cam_h)
