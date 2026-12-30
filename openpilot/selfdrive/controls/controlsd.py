@@ -203,6 +203,10 @@ class Controls:
       else:
         self.steer_limited_by_safety = abs(CC.actuators.torque - CO.actuatorsOutput.torque) > 1e-2
         self.steer_authority_limited = abs(CO.actuatorsOutput.torque) >= 0.98
+    else:
+      # Lateral can stay active under MADS while selfdriveState is inactive; clear the stale
+      # flag so a saturation recorded before the disengage cannot lock the shaper out.
+      self.steer_authority_limited = False
 
     # TODO: both controlsState and carControl valids should be set by
     #       sm.all_checks(), but this creates a circular dependency
