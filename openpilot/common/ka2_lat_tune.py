@@ -27,7 +27,7 @@ def clamp_bool(raw) -> str:
 def clamp_offset_kph(raw) -> str:
   try:
     value = int(round(float(raw)))
-  except (TypeError, ValueError):
+  except (TypeError, ValueError, OverflowError):   # inf/1e400 round() raises OverflowError
     value = 0
   lo, hi = OFFSET_RANGE_KPH
   return str(max(lo, min(hi, value)))
@@ -45,7 +45,7 @@ def clamp_delta_up(raw) -> str:
   try:
     val = int(round(float(raw)))
     best = max(ALLOWED_DELTA_UP[0], min(ALLOWED_DELTA_UP[-1], val))
-  except (TypeError, ValueError):
+  except (TypeError, ValueError, OverflowError):
     best = ALLOWED_DELTA_UP[0]
   return str(best)
 
@@ -55,7 +55,7 @@ def clamp_highway_smoothing(raw) -> str:
   # silently enable the strongest smoothing.
   try:
     value = int(round(float(raw)))
-  except (TypeError, ValueError):
+  except (TypeError, ValueError, OverflowError):
     return "0"
   lo, hi = ALLOWED_HIGHWAY_SMOOTHING
   return str(value) if lo <= value <= hi else "0"
@@ -65,7 +65,7 @@ def clamp_long_jerk_pct(raw) -> str:
   # Out-of-range falls back to 100 (stock), so a junk value cannot change braking feel.
   try:
     value = int(round(float(raw)))
-  except (TypeError, ValueError):
+  except (TypeError, ValueError, OverflowError):
     return "100"
   lo, hi = ALLOWED_LONG_JERK_PCT
   return str(value) if lo <= value <= hi else "100"

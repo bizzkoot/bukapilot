@@ -65,6 +65,16 @@ class TestKa2LatTune(ut.TestCase):
     self.assertAlmostEqual(t.long_follow_time({"LongFollowTimeS": "1.20"}), 1.20)
     self.assertIsNone(t.long_follow_time({"LongFollowTimeS": "9"}))
 
+  def test_non_finite_never_raises(self):
+    # json.loads accepts 1e400 -> inf and Infinity; round(inf) raises OverflowError,
+    # and read_lat_tune() runs these clamps outside its try/except.
+    for raw in ("inf", "-inf", "Infinity", "nan", "1e400"):
+      self.assertEqual(t.clamp_highway_smoothing(raw), "0")
+      self.assertEqual(t.clamp_long_jerk_pct(raw), "100")
+      self.assertEqual(t.clamp_long_follow_s(raw), "0")
+      self.assertEqual(t.clamp_offset_kph(raw), "0")
+      self.assertEqual(t.clamp_delta_up(raw), "3")
+
   def test_cached_read_honours_ttl(self):
     calls = []
     original = t.read_lat_tune
