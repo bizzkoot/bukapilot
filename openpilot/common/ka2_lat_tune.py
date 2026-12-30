@@ -1,15 +1,20 @@
 import json
 import os
 import tempfile
+import time
 
 TUNE_PATH = "/data/params/ka2_lat_tune.json"
 ALLOWED_LOOKAHEAD = (0.0, 0.1, 0.2, 0.3)
 ALLOWED_DELTA_UP = (3, 4, 5, 6)
+ALLOWED_HIGHWAY_SMOOTHING = (0, 100)   # percent; 0 = off
 
 # KA2 fork settings that must not need a params registry rebuild live here too.
 BOOL_KEYS = ("GreenLightAlert", "LeadDepartingAlert", "SharpCurveAlert", "SpeedLimitControllerEnabled", "StopSignStopsEnabled", "MadsEnabled")
 BOOL_DEFAULTS = {"MadsEnabled": "0"}
 OFFSET_RANGE_KPH = (-15, 15)
+
+_CACHE_TTL_S = 1.0
+_cache: dict = {"t": 0.0, "v": {}}
 
 
 
@@ -43,6 +48,15 @@ def clamp_delta_up(raw) -> str:
   return str(best)
 
 
+def clamp_highway_smoothing(raw) -> str:
+  try:
+    value = int(round(float(raw)))
+  except (TypeError, ValueError):
+    return "0"
+  lo, hi = ALLOWED_HIGHWAY_SMOOTHING
+  return str(max(lo, min(hi, value)))
+
+
 def read_lat_tune() -> dict[str, str]:
   data = {}
   try:
@@ -59,7 +73,17 @@ def read_lat_tune() -> dict[str, str]:
   for key in BOOL_KEYS:
     out[key] = clamp_bool(data.get(key, BOOL_DEFAULTS.get(key, "1")))
   out["SpeedLimitOffsetKph"] = clamp_offset_kph(data.get("SpeedLimitOffsetKph", "0"))
+  out["HighwaySmoothingLevel"] = clamp_highway_smoothing(data.get("HighwaySmoothingLevel", "0"))
   return out
+
+
+def read_lat_tune_cached(now: float | None = None) -> dict[str, str]:
+  """1 s TTL wrapper around read_lat_tune() — controlsd runs at 100 Hz, never read the JSON per frame."""
+  now = time.monotonic() if now is None else now
+  if not _cache["v"] or now - _cache["t"] > _CACHE_TTL_S:
+    _cache["v"] = read_lat_tune()
+    _cache["t"] = now
+  return _cache["v"]
 
 
 def write_lat_tune(updates: dict) -> dict[str, str]:
@@ -73,6 +97,8 @@ def write_lat_tune(updates: dict) -> dict[str, str]:
       current[key] = clamp_bool(updates[key])
   if "SpeedLimitOffsetKph" in updates and updates["SpeedLimitOffsetKph"] is not None:
     current["SpeedLimitOffsetKph"] = clamp_offset_kph(updates["SpeedLimitOffsetKph"])
+  if "HighwaySmoothingLevel" in updates and updates["HighwaySmoothingLevel"] is not None:
+    current["HighwaySmoothingLevel"] = clamp_highway_smoothing(updates["HighwaySmoothingLevel"])
 
   parent = os.path.dirname(TUNE_PATH)
   os.makedirs(parent, exist_ok=True)
@@ -87,4 +113,5 @@ def write_lat_tune(updates: dict) -> dict[str, str]:
     except OSError:
       pass
     raise
+  _cache["t"] = 0.0   # invalidate the cached read so the change applies on the next frame
   return current
