@@ -444,6 +444,7 @@ class AppBridge:
       'modelV2', 'selfdriveState', 'selfdriveStateSP', 'radarState', 'extrinsicsCalibration',
       'driverMonitoringState', 'carState', 'carControl', 'carOutput',
       'controlsState', 'vehicleParameters', 'longitudinalPlan',
+      'lateralTorqueParameters', 'lateralDelay',
       'uploaderState', 'gpsLocation', 'navInstruction', 'pandaStates', 'can',
     ])
     self._event_history = {}
@@ -1049,6 +1050,13 @@ class AppBridge:
       'modelBackend': '', 'modelSha': '', 'modelLoadSeconds': 0.0, 'latestRoute': '',
       'modelName': '', 'modeldRssMb': 0.0, 'frameDropPerc': 0.0, 'droppedFrames': 0,
       'madsActive': None, 'madsEnabled': None, 'madsState': '',
+      # lateral controller / Tier-1 learner telemetry (companion app Test tab, TODO-e7a4c291)
+      'lateralState': '', 'angleError': 0.0, 'latSaturated': None, 'steerPressed': None,
+      'steerAuthorityLimited': None,
+      'ltpValid': None, 'ltpFactor': 0.0, 'ltpFactorRaw': 0.0, 'ltpFriction': 0.0,
+      'ltpFrictionRaw': 0.0, 'ltpOffset': 0.0, 'ltpCalPerc': 0, 'ltpUseParams': None,
+      'latDelay': 0.0, 'latDelayStatus': '', 'latDelayBlocks': 0,
+      'steerRatio': 0.0, 'stiffnessFactor': 0.0, 'angleOffsetDeg': 0.0,
     }
     try:
       with open(os.path.join(BASEDIR, 'panda', 'board', 'obj', 'version'), 'r', encoding='utf-8') as f:
@@ -1094,6 +1102,45 @@ class AppBridge:
     except Exception:
       pass
     diag['latestRoute'] = self._latest_route_prefix()
+    # Lateral controller + Tier-1 learner telemetry for the companion app Test tab.
+    try:
+      if self.sm.valid.get('controlsState'):
+        lcs = self.sm['controlsState'].lateralControlState
+        kind = lcs.which()
+        diag['lateralState'] = kind
+        if kind in ('pidState', 'torqueState'):
+          st = getattr(lcs, kind)
+          diag['angleError'] = round(float(st.angleError if kind == 'pidState' else st.error), 3)
+          diag['latSaturated'] = bool(st.saturated)
+      if self.sm.valid.get('carState'):
+        diag['steerPressed'] = bool(self.sm['carState'].steeringPressed)
+      if self.sm.valid.get('carOutput'):
+        diag['steerAuthorityLimited'] = abs(float(self.sm['carOutput'].actuatorsOutput.torque)) >= 0.98
+    except Exception:
+      pass
+    try:
+      if self.sm.valid.get('lateralTorqueParameters'):
+        ltp = self.sm['lateralTorqueParameters']
+        diag['ltpValid'] = bool(ltp.valid)
+        diag['ltpFactor'] = round(float(ltp.latAccelFactorFiltered), 3)
+        diag['ltpFactorRaw'] = round(float(ltp.latAccelFactorRaw), 3)
+        diag['ltpFriction'] = round(float(ltp.frictionCoefficientFiltered), 3)
+        diag['ltpFrictionRaw'] = round(float(ltp.frictionCoefficientRaw), 3)
+        diag['ltpOffset'] = round(float(ltp.latAccelOffsetFiltered), 3)
+        diag['ltpCalPerc'] = int(ltp.calPerc)
+        diag['ltpUseParams'] = bool(ltp.useParams)
+      if self.sm.valid.get('lateralDelay'):
+        ld = self.sm['lateralDelay']
+        diag['latDelay'] = round(float(ld.lateralDelay), 3)
+        diag['latDelayStatus'] = str(ld.status)
+        diag['latDelayBlocks'] = int(ld.validBlocks)
+      if self.sm.valid.get('vehicleParameters'):
+        vp = self.sm['vehicleParameters']
+        diag['steerRatio'] = round(float(vp.steerRatio), 2)
+        diag['stiffnessFactor'] = round(float(vp.stiffnessFactor), 3)
+        diag['angleOffsetDeg'] = round(float(vp.angleOffsetDeg), 2)
+    except Exception:
+      pass
     return diag
 
   def _diag(self, now):
