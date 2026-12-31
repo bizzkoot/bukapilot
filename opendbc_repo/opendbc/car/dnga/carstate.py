@@ -20,6 +20,7 @@ except (ImportError, ModuleNotFoundError):
 
 HUD_MULTIPLIER = 1.04
 DNGA_DISTANCE_TO_PERSONALITY = {2: 0, 1: 1, 0: 2}  # 1, 2, and 3 bars respectively
+STEER_DRIVER_PRESSED_TQ = 25   # |MAIN_TORQUE| driver-pressed threshold (see steeringPressed below)
 
 ButtonType = structs.CarState.ButtonEvent.Type
 SEC_HOLD_TO_STEP_SPEED = 0.6
@@ -187,7 +188,11 @@ class CarState(CarStateBase):
     ret.steeringAngleDeg = cp.vl["STEERING_MODULE"]["STEER_ANGLE"]
     ret.steeringTorque = cp.vl["STEERING_MODULE"]["MAIN_TORQUE"]
     ret.steeringTorqueEps = cp.vl["EPS_SHAFT_TORQUE"]["STEERING_TORQUE"]
-    ret.steeringPressed = bool(abs(ret.steeringTorqueEps) > 35) # noise floor average at 40
+    # Driver torque (signed 12-bit), not the EPS shaft sensor: the EPS sensor is dominated by our
+    # own actuator torque and self-triggered on ~25 % of lat frames (100 % inside turns), which
+    # froze the PID integrator (TODO-76aa532e). 25 calibrated from stored routes: fires on ~6 % of
+    # lat-active frames (was 28 %) and ~60 % of manual turns.
+    ret.steeringPressed = self.update_steering_pressed(abs(ret.steeringTorque) > STEER_DRIVER_PRESSED_TQ, 5)
 
     ret.vEgoCluster = cp.vl["BUTTONS"]["UI_SPEED"] * CV.KPH_TO_MS * HUD_MULTIPLIER
 
