@@ -99,6 +99,15 @@ def long_follow_time(settings: dict[str, str]) -> float | None:
   return value if lo <= value <= hi else None
 
 
+def clamp_lateral_controller(raw) -> str:
+  # "pid" (stock angle PID) or "torque" (LatControlTorque prototype, TODO-099c4192 option G)
+  return "torque" if str(raw).strip().lower() == "torque" else "pid"
+
+
+def lateral_controller(settings: dict[str, str]) -> str:
+  return clamp_lateral_controller(settings.get("LateralController", "pid"))
+
+
 def read_lat_tune() -> dict[str, str]:
   data = {}
   try:
@@ -118,6 +127,7 @@ def read_lat_tune() -> dict[str, str]:
   out["HighwaySmoothingLevel"] = clamp_highway_smoothing(data.get("HighwaySmoothingLevel", "0"))
   out["LongJerkPct"] = clamp_long_jerk_pct(data.get("LongJerkPct", "100"))
   out["LongFollowTimeS"] = clamp_long_follow_s(data.get("LongFollowTimeS", "0"))
+  out["LateralController"] = clamp_lateral_controller(data.get("LateralController", "pid"))
   return out
 
 
@@ -147,6 +157,8 @@ def write_lat_tune(updates: dict) -> dict[str, str]:
     current["LongJerkPct"] = clamp_long_jerk_pct(updates["LongJerkPct"])
   if "LongFollowTimeS" in updates and updates["LongFollowTimeS"] is not None:
     current["LongFollowTimeS"] = clamp_long_follow_s(updates["LongFollowTimeS"])
+  if "LateralController" in updates and updates["LateralController"] is not None:
+    current["LateralController"] = clamp_lateral_controller(updates["LateralController"])
 
   parent = os.path.dirname(TUNE_PATH)
   os.makedirs(parent, exist_ok=True)

@@ -6,6 +6,16 @@ from opendbc.car.dnga.values import CarControllerParams
 from opendbc.car.dnga.carstate import CarState
 from opendbc.car.dnga.values import CAR
 
+
+def _use_torque_controller() -> bool:
+  """KA2 prototype toggle: /data/params/ka2_lat_tune.json LateralController = "torque"."""
+  try:
+    from openpilot.common.ka2_lat_tune import read_lat_tune
+    return read_lat_tune().get("LateralController") == "torque"
+  except Exception:
+    return False
+
+
 class CarInterface(CarInterfaceBase):
   CarState = CarState
   CarController = CarController
@@ -21,9 +31,15 @@ class CarInterface(CarInterfaceBase):
     ret.safetyConfigs[0].safetyParam = 1
 
     ret.steerControlType = structs.CarParams.SteerControlType.torque
-    ret.lateralTuning.init("pid")
-    ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kpBP = [[0.0, 20.0], [0.0, 20.0]]
-    ret.lateralTuning.pid.kiV, ret.lateralTuning.pid.kpV = [[0.08, 0.12], [0.12, 0.14]]
+    if _use_torque_controller():
+      # TODO-099c4192 option G: LatControlTorque instead of the angle PID. Params come from
+      # torque_data/override.toml (PERODUA_ALZA are placeholders, not calibrated) and are
+      # refined online by torqued (ALLOWED_CARS includes dnga, CP.lateralTuning is torque).
+      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+    else:
+      ret.lateralTuning.init("pid")
+      ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kpBP = [[0.0, 20.0], [0.0, 20.0]]
+      ret.lateralTuning.pid.kiV, ret.lateralTuning.pid.kpV = [[0.08, 0.12], [0.12, 0.14]]
 
     ret.steerLimitTimer = 0.01  # DNGA EPS torque authority is low.
 
@@ -39,17 +55,21 @@ class CarInterface(CarInterfaceBase):
     wheel_speed_factor = 1.0
 
     if candidate == CAR.PERODUA_ALZA:
-      ret.lateralTuning.pid.kiV, ret.lateralTuning.pid.kpV = [[0.04, 0.08], [0.18, 0.22]]
-      ret.lateralTuning.pid.kf = 0.00018
+      if ret.lateralTuning.which() == 'pid':
+        ret.lateralTuning.pid.kiV, ret.lateralTuning.pid.kpV = [[0.04, 0.08], [0.18, 0.22]]
+        ret.lateralTuning.pid.kf = 0.00018
       wheel_speed_factor = 1.425
     elif candidate == CAR.PERODUA_ATIVA:
-      ret.lateralTuning.pid.kf = 0.00018
+      if ret.lateralTuning.which() == 'pid':
+        ret.lateralTuning.pid.kf = 0.00018
       wheel_speed_factor = 1.505
     elif candidate == CAR.PERODUA_MYVI:
-      ret.lateralTuning.pid.kf = 0.00012
+      if ret.lateralTuning.which() == 'pid':
+        ret.lateralTuning.pid.kf = 0.00012
       wheel_speed_factor = 1.31
     elif candidate == CAR.TOYOTA_VIOS:
-      ret.lateralTuning.pid.kf = 0.00018
+      if ret.lateralTuning.which() == 'pid':
+        ret.lateralTuning.pid.kf = 0.00018
       wheel_speed_factor = 1.43
     else:
       ret.dashcamOnly = True
