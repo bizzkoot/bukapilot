@@ -90,10 +90,19 @@ class TorqueEstimator(ParameterEstimator):
       'points': []
     }
     self.decay = MIN_FILTER_DECAY
-    self.min_lataccel_factor = (1.0 - self.factor_sanity) * self.offline_latAccelFactor
-    self.max_lataccel_factor = (1.0 + self.factor_sanity) * self.offline_latAccelFactor
-    self.min_friction = (1.0 - self.friction_sanity) * self.offline_friction
-    self.max_friction = (1.0 + self.friction_sanity) * self.offline_friction
+    # The sanity band guards the params that control applies. Without torque tuning (use_params is
+    # False, e.g. a DNGA angle-PID car) the offline prior is zero, so the band would be [0, 0] and
+    # clip every estimate to zero; publish the raw estimate un-clipped instead (TODO-e7a4c291).
+    if self.use_params:
+      self.min_lataccel_factor = (1.0 - self.factor_sanity) * self.offline_latAccelFactor
+      self.max_lataccel_factor = (1.0 + self.factor_sanity) * self.offline_latAccelFactor
+      self.min_friction = (1.0 - self.friction_sanity) * self.offline_friction
+      self.max_friction = (1.0 + self.friction_sanity) * self.offline_friction
+    else:
+      self.min_lataccel_factor = 0.0
+      self.max_lataccel_factor = np.inf
+      self.min_friction = 0.0
+      self.max_friction = np.inf
 
     # try to restore cached params
     params = Params()
