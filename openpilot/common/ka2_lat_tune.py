@@ -11,8 +11,9 @@ ALLOWED_LONG_JERK_PCT = (25, 200)      # percent of stock jerk cost; 100 = stock
 ALLOWED_LONG_FOLLOW_S = (0.5, 3.0)     # s; 0 = use the personality default
 
 # KA2 fork settings that must not need a params registry rebuild live here too.
-BOOL_KEYS = ("GreenLightAlert", "LeadDepartingAlert", "SharpCurveAlert", "SpeedLimitControllerEnabled", "StopSignStopsEnabled", "MadsEnabled")
-BOOL_DEFAULTS = {"MadsEnabled": "0"}
+BOOL_KEYS = ("GreenLightAlert", "LeadDepartingAlert", "SharpCurveAlert", "SpeedLimitControllerEnabled", "StopSignStopsEnabled", "MadsEnabled",
+             "UseActionHeadCurvature")
+BOOL_DEFAULTS = {"MadsEnabled": "0", "UseActionHeadCurvature": "0"}
 OFFSET_RANGE_KPH = (-15, 15)
 
 _CACHE_TTL_S = 1.0

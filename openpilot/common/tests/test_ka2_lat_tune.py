@@ -35,6 +35,10 @@ class TestKa2LatTune(ut.TestCase):
     self.assertEqual(t.clamp_bool("1"), "1")
     self.assertEqual(t.clamp_bool("0"), "0")
 
+  def test_use_action_head_defaults_off(self):
+    self.assertIn("UseActionHeadCurvature", t.BOOL_KEYS)
+    self.assertEqual(t.BOOL_DEFAULTS.get("UseActionHeadCurvature"), "0")   # PDC baseline unless opted in
+
   def test_clamp_highway_smoothing(self):
     self.assertEqual(t.clamp_highway_smoothing("0"), "0")      # off
     self.assertEqual(t.clamp_highway_smoothing("100"), "100")  # strongest

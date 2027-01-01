@@ -156,8 +156,17 @@ def read_corner_lookahead() -> float:
     return 0.0
 
 
+def read_use_action_head() -> bool:
+  try:
+    from openpilot.common.ka2_lat_tune import read_lat_tune
+    return read_lat_tune()["UseActionHeadCurvature"] == "1"
+  except Exception:
+    return False
+
+
 def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.ModelDataV2.Action,
-                          lat_action_t: float, long_action_t: float, v_ego: float) -> log.ModelDataV2.Action:
+                          lat_action_t: float, long_action_t: float, v_ego: float,
+                          use_action_head: bool = False) -> log.ModelDataV2.Action:
   if 'action' not in model_output:
     plan = model_output['plan'][0]
     desired_accel = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
@@ -171,7 +180,9 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
                                                 lat_action_t)
   else:
     desired_accel = model_output['action'][0,1]
-    if 'plan' in model_output:
+    if use_action_head or 'plan' not in model_output:
+      desired_curvature = model_output['action'][0,0] / (max(2.5, v_ego))**2
+    else:
       # KA2: keep pre_release_2 lateral semantics - derive curvature from the plan at lat_action_t
       plan = model_output['plan'][0]
       desired_curvature = get_curvature_from_plan(plan[:,Plan.T_FROM_CURRENT_EULER][:,2],
@@ -179,8 +190,6 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
                                                   ModelConstants.T_IDXS,
                                                   v_ego,
                                                   lat_action_t)
-    else:
-      desired_curvature = model_output['action'][0,0] / (max(2.5, v_ego))**2
   stop = should_stop(v_ego, desired_accel)
   desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, LONG_SMOOTH_SECONDS)
   if v_ego > MIN_LAT_CONTROL_SPEED:
@@ -711,6 +720,8 @@ def main(demo=False):
   cloudlog.info("modeld DrivePathOffset: %.2f m (KA2 baseline %.1f px)", drive_path_offset, KA2_MODEL_X_OFFSET_PIX if KA2 else 0.0)
   corner_lookahead = read_corner_lookahead()
   cloudlog.info("modeld CornerLookahead: %.2f s", corner_lookahead)
+  use_action_head = read_use_action_head()
+  cloudlog.info("modeld UseActionHeadCurvature: %s", use_action_head)
 
   # TODO this needs more thought, use .2s extra for now to estimate other delays
   # TODO Move smooth seconds to action function
@@ -797,6 +808,10 @@ def main(demo=False):
         if calib_euler is not None:
           model_transform_main, model_transform_extra = build_model_transforms(
             calib_euler, calib_main_intrinsics, calib_extra_intrinsics, drive_path_offset)
+      new_action_head = read_use_action_head()
+      if new_action_head != use_action_head:
+        use_action_head = new_action_head
+        cloudlog.warning("modeld UseActionHeadCurvature: %s", use_action_head)
 
     if run_count % 200 == 0:
       # ~10 s diagnostic snapshot for on-device A/B analysis (swaglog / logMessage).
@@ -899,7 +914,7 @@ def main(demo=False):
       if not sm['carControl'].latActive:
         prev_action.desiredCurvature = sm['controlsState'].curvature
       apply_parallel_output_shift(model_output, drive_path_offset)
-      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
+      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, use_action_head)
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
