@@ -39,6 +39,7 @@ from openpilot.common.hardware import KA2
 from openpilot.common.hardware.usb import cable_connected, usb_host_connected
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import config_realtime_process, DT_MDL
+from openpilot.common import ka2_lane_assist
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix, medmodel_fl, sbigmodel_fl
@@ -164,9 +165,35 @@ def read_use_action_head() -> bool:
     return False
 
 
+def read_lane_assist() -> bool:
+  try:
+    from openpilot.common.ka2_lat_tune import read_lat_tune
+    return read_lat_tune()["LaneCenteringAssist"] == "1"
+  except Exception:
+    return False
+
+
+def lane_assist_curvature(model_output: dict[str, np.ndarray], sm, v_ego: float,
+                          assist: ka2_lane_assist.LaneAssist, enabled: bool) -> float:
+  """Gated plan-vs-lane-center nudge (see openpilot/common/ka2_lane_assist.py)."""
+  if not enabled or not sm['carControl'].latActive or not ('lane_lines' in model_output and
+                                                          'lane_lines_prob' in model_output and 'plan' in model_output):
+    return assist.update(None, v_ego)
+  cs = sm['carState']
+  probs = model_output['lane_lines_prob'][0, 1::2]
+  if cs.leftBlinker or cs.rightBlinker or cs.steeringPressed or len(probs) < 3 \
+     or float(probs[1]) < ka2_lane_assist.PROB_MIN or float(probs[2]) < ka2_lane_assist.PROB_MIN:
+    return assist.update(None, v_ego)
+  lanes = model_output['lane_lines'][0]
+  plan = model_output['plan'][0]
+  offset = ka2_lane_assist.offset_at(ModelConstants.X_IDXS, plan[:, Plan.POSITION.start + 1],
+                                     ModelConstants.X_IDXS, lanes[1][:, 0], lanes[2][:, 0])
+  return assist.update(offset, v_ego)
+
+
 def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.ModelDataV2.Action,
                           lat_action_t: float, long_action_t: float, v_ego: float,
-                          use_action_head: bool = False) -> log.ModelDataV2.Action:
+                          use_action_head: bool = False, assist_curvature: float = 0.0) -> log.ModelDataV2.Action:
   if 'action' not in model_output:
     plan = model_output['plan'][0]
     desired_accel = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
@@ -192,6 +219,7 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
                                                   lat_action_t)
   stop = should_stop(v_ego, desired_accel)
   desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, LONG_SMOOTH_SECONDS)
+  desired_curvature += assist_curvature
   if v_ego > MIN_LAT_CONTROL_SPEED:
     desired_curvature = smooth_value(desired_curvature, prev_action.desiredCurvature, LAT_SMOOTH_SECONDS)
   else:
@@ -722,6 +750,9 @@ def main(demo=False):
   cloudlog.info("modeld CornerLookahead: %.2f s", corner_lookahead)
   use_action_head = read_use_action_head()
   cloudlog.info("modeld UseActionHeadCurvature: %s", use_action_head)
+  lane_assist_on = read_lane_assist()
+  lane_assist = ka2_lane_assist.LaneAssist()
+  cloudlog.info("modeld LaneCenteringAssist: %s", lane_assist_on)
 
   # TODO this needs more thought, use .2s extra for now to estimate other delays
   # TODO Move smooth seconds to action function
@@ -812,6 +843,10 @@ def main(demo=False):
       if new_action_head != use_action_head:
         use_action_head = new_action_head
         cloudlog.warning("modeld UseActionHeadCurvature: %s", use_action_head)
+      new_lane_assist = read_lane_assist()
+      if new_lane_assist != lane_assist_on:
+        lane_assist_on = new_lane_assist
+        cloudlog.warning("modeld LaneCenteringAssist: %s", lane_assist_on)
 
     if run_count % 200 == 0:
       # ~10 s diagnostic snapshot for on-device A/B analysis (swaglog / logMessage).
@@ -914,7 +949,8 @@ def main(demo=False):
       if not sm['carControl'].latActive:
         prev_action.desiredCurvature = sm['controlsState'].curvature
       apply_parallel_output_shift(model_output, drive_path_offset)
-      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, use_action_head)
+      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, use_action_head,
+                                     lane_assist_curvature(model_output, sm, v_ego, lane_assist, lane_assist_on))
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
