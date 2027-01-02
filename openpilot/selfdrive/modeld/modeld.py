@@ -186,7 +186,8 @@ def lane_assist_curvature(model_output: dict[str, np.ndarray], sm, v_ego: float,
     return assist.update(None, v_ego)
   lanes = model_output['lane_lines'][0]
   plan = model_output['plan'][0]
-  offset = ka2_lane_assist.offset_at(ModelConstants.X_IDXS, plan[:, Plan.POSITION.start + 1],
+  # plan is time-indexed, so its own x must be the plan_x axis; lane lines are distance-indexed
+  offset = ka2_lane_assist.offset_at(plan[:, Plan.POSITION.start], plan[:, Plan.POSITION.start + 1],
                                      ModelConstants.X_IDXS, lanes[1][:, 0], lanes[2][:, 0])
   return assist.update(offset, v_ego)
 

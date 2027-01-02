@@ -6,10 +6,12 @@ with no deadband, which is what produced the 2026-12-28 8-10 s weave. This cance
 (>10 s, ~half the offset variance) part of the offset and leaves the 0.1-0.3 Hz band alone:
 the 2 s offset low-pass halves the loop gain by 0.15 Hz while keeping ~95 % at DC.
 
-Sign convention: model frame, +y is left, +curvature is a left turn. Physics have the plant
-respond to accel, so the correction is computed in m/s^2 and divided by v^2; a fixed accel
-clamp means the curvature authority falls as 1/v^2, i.e. it fades out exactly where the loop
-has the least phase margin.
+Sign convention: model frame, +y is right (inner left lane line y < 0) and +curvature is a right
+turn. Checked against the re-inferred/live outputs: ldw.py puts the right line at +y, and
+`get_curvature_from_plan`'s sign matches d2y/dx2 of the plan's own y(x) on
+2027-01-02--03-20-35--1. Physics have the plant respond to accel, so the correction is computed
+in m/s^2 and divided by v^2; a fixed accel clamp means the curvature authority falls as 1/v^2,
+i.e. it fades out exactly where the loop has the least phase margin.
 """
 import math
 
@@ -64,5 +66,5 @@ class LaneAssist:
     if excess <= 0.0:
       return 0.0
     acc = min(GAIN_ACC * excess, CLAMP_ACC) * taper(v_ego)
-    # +e means the plan sits left of lane center -> steer right -> curvature decreases
+    # +e means the plan sits right of lane center -> steer left (negative curvature) -> curvature decreases
     return -math.copysign(acc, self.e) / (v_ego * v_ego)

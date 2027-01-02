@@ -24,11 +24,11 @@ class TestOffsetAt(ut.TestCase):
     plan_x = np.linspace(0.0, 40.0, len(self.X))
     self.assertAlmostEqual(A.offset_at(plan_x, np.zeros(len(self.X)), self.X, left, right), 0.0)
 
-  def test_path_right_of_center_is_negative(self):
-    left, right = np.array([-1.5] * 4), np.array([1.5] * 4)
+  def test_path_left_of_center_is_negative(self):
+    left, right = np.array([-1.5] * 4), np.array([1.5] * 4)   # +y is right, so left line is negative
     plan_x = np.linspace(0.0, 40.0, len(self.X))
     off = A.offset_at(plan_x, np.full(len(self.X), -0.4), self.X, left, right)
-    self.assertAlmostEqual(off, -0.4)          # +y is left, so a right-hand path is negative
+    self.assertAlmostEqual(off, -0.4)          # +y is right, so a left-hand path is negative
 
   def test_rejects_implausible_width_and_short_input(self):
     plan_x = np.array([0.0, 10.0, 20.0])
@@ -41,7 +41,8 @@ class TestLaneAssist(ut.TestCase):
     self.assertEqual(settle(A.LaneAssist(), 0.15, V50), 0.0)
 
   def test_sign_steers_back(self):
-    self.assertLess(settle(A.LaneAssist(), 0.6, V50), 0.0)    # plan left of center -> turn right
+    # +y is right and +curvature is a right turn: plan right of center -> turn left -> curvature < 0
+    self.assertLess(settle(A.LaneAssist(), 0.6, V50), 0.0)
     self.assertGreater(settle(A.LaneAssist(), -0.6, V50), 0.0)
 
   def test_clamp_and_speed_taper(self):
