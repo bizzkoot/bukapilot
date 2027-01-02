@@ -950,8 +950,10 @@ def main(demo=False):
       if not sm['carControl'].latActive:
         prev_action.desiredCurvature = sm['controlsState'].curvature
       apply_parallel_output_shift(model_output, drive_path_offset)
+      # never stack LCA on the action head: action[0,0] already carries ~2x the plan's lane-error gain
+      lane_assist_enabled = lane_assist_on and not use_action_head
       action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, use_action_head,
-                                     lane_assist_curvature(model_output, sm, v_ego, lane_assist, lane_assist_on))
+                                     lane_assist_curvature(model_output, sm, v_ego, lane_assist, lane_assist_enabled))
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
