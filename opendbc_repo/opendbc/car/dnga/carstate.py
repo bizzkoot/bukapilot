@@ -277,6 +277,11 @@ class CarState(CarStateBase):
     if ret.brakePressed and not self.mads_enabled:
       self.is_cruise_latch = False
 
+    # Shifting out of D disengages (wrongGear) but the stock camera ACC stays "available", so the
+    # latch must drop here or cruiseState.enabled stays True and RES+ cannot re-engage (no rising edge).
+    if ret.gearShifter != structs.CarState.GearShifter.drive:
+      self.is_cruise_latch = False
+
     self.cruise_speed = self._clip_cruise_speed(self.cruise_speed)
     ret.cruiseState.speedCluster = self.cruise_speed
     ret.cruiseState.speed = float(ret.cruiseState.speedCluster / np.interp(ret.vEgo, [0, 140], [1.0615, 1.0170]))
