@@ -59,13 +59,14 @@ def summarize_drive_log(drive_id: str) -> dict:
     return {"driveId": drive_id, "ok": False, "error": "realdata_unavailable"}
 
   segs.sort(key=lambda item: item[0])
-  log_paths = [p for _, seg_dir in segs if (p := _find_segment_log(seg_dir)) is not None]
+  seg_logs = [(num, p) for num, seg_dir in segs if (p := _find_segment_log(seg_dir)) is not None]
+  log_paths = [p for _, p in seg_logs]
   if not log_paths:
     return {"driveId": drive_id, "ok": False, "error": "drive_not_found"}
 
   # Only reuse the cache while no log has been written since it was stored; a drive still being
   # recorded keeps touching its newest log, so it is re-summarised instead of cached half-way.
-  cache_path = Path(LOG_CACHE_DIR) / f"{drive_id}.json"
+  cache_path = Path(LOG_CACHE_DIR) / f"{drive_id}.v2.json"
   if cache_path.is_file() and cache_path.stat().st_mtime > max(p.stat().st_mtime for p in log_paths):
     try:
       return json.loads(cache_path.read_text())
@@ -80,12 +81,14 @@ def summarize_drive_log(drive_id: str) -> dict:
   assisted_dur_ms = 0
   start_ts_ms = 0
   end_ts_ms = 0
+  # First GPS timestamp per realdata segment so the app can align dashcam playback to the drive log.
+  segment_starts_ms: dict[str, int] = {}
   last_lat = None
   last_lon = None
   last_ts_ms = 0
   last_sample_ts_ms = 0
 
-  for log_path in log_paths:
+  for seg_num, log_path in seg_logs:
     try:
       raw = _read_log_bytes(log_path)
       for evt in capnp_log.Event.read_multiple_bytes(raw):
@@ -105,6 +108,8 @@ def summarize_drive_log(drive_id: str) -> dict:
           if start_ts_ms == 0:
             start_ts_ms = ts_ms
           end_ts_ms = ts_ms
+          if str(seg_num) not in segment_starts_ms:
+            segment_starts_ms[str(seg_num)] = ts_ms
 
           if last_lat is not None and last_lon is not None:
             dist = _haversine_m(last_lat, last_lon, lat, lon)
@@ -123,7 +128,9 @@ def summarize_drive_log(drive_id: str) -> dict:
           last_ts_ms = ts_ms
 
           if not points or (ts_ms - last_sample_ts_ms >= 3000):
-            points.append([round(lat, 5), round(lon, 5), 1 if engaged else 0])
+            # [lat, lon, engaged, timestampMs, speedKph] — the app replays speed/engagement over video.
+            speed_mps = float(getattr(g, "speed", 0.0) or 0.0)
+            points.append([round(lat, 5), round(lon, 5), 1 if engaged else 0, ts_ms, round(speed_mps * 3.6, 1)])
             last_sample_ts_ms = ts_ms
     except Exception:
       continue
@@ -144,6 +151,7 @@ def summarize_drive_log(drive_id: str) -> dict:
     "totalDurationMs": total_dur_ms,
     "assistedDurationMs": assisted_dur_ms,
     "points": points,
+    "segmentStartsMs": segment_starts_ms,
   }
   if summary["ok"]:
     try:

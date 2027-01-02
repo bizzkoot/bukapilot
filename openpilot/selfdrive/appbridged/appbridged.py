@@ -1292,6 +1292,29 @@ class AppBridge:
           self._diag_replies.pop(reply_key, None)
     except Exception as e:
       cloudlog.error(f"appbridged diag error: {e}")
+    # Live pedal/panda + drive-mode candidate bits repeated here so the companion app's Test tab
+    # keeps updating on the settings channel (curPage only allows one stream at a time).
+    try:
+      live = {}
+      if self.sm.alive.get('pandaStates') and len(self.sm['pandaStates']) > 0:
+        panda_state = self.sm['pandaStates'][0]
+        live['controlsAllowed'] = bool(panda_state.controlsAllowed)
+        live['pandaFaults'] = len(panda_state.faults)
+        live['safetyTxBlocked'] = int(panda_state.safetyTxBlocked)
+      if self.sm.valid.get('carState'):
+        car_state = self.sm['carState']
+        live['gasPressed'] = bool(car_state.gasPressed)
+        live['brakePressed'] = bool(car_state.brakePressed)
+        live['vEgoKph'] = round(float(car_state.vEgo) * 3.6, 1)
+      sett['live'] = live
+    except Exception as e:
+      cloudlog.error(f"appbridged live fields error: {e}")
+    try:
+      # Keep the candidate bits separate: a missing CAN service must not drop the live block.
+      if 'live' in sett:
+        sett['live']['dmCand'] = self._drive_mode_candidates()
+    except Exception as e:
+      cloudlog.error(f"appbridged live dmCand error: {e}")
     try:
       self.ble.chunk_and_send(CHANNEL_SETTINGS, msgpack.packb(sett))
     except Exception as e:
@@ -2970,7 +2993,10 @@ class AppBridge:
         case 'ssh':
           if username := settings.get('username'):
             params.put("GithubUsername", username, block=False)
-            params.put("GithubSshKeys", settings.get('keys'), block=False)
+            # The app omits 'keys' when only the username changed; putting None raises TypeError
+            # in Params.python2cpp and aborts the rest of the settings message.
+            if (ssh_keys := settings.get('keys')) is not None:
+              params.put("GithubSshKeys", ssh_keys, block=False)
         case 'wifi':
           if ssid := settings.get('ssid'):
             match settings.get('action'):
