@@ -22,6 +22,27 @@ function agnos_init {
   if [ -f /KA2 ]; then
     # mark the current boot slot successful so the bootloader does not fall back
     sudo /boot/abctl mark-successful || true
+
+    # qcomgpsd waits for /dev/modem_at0 (modem AT port). ModemManager owns the EC25 primary AT
+    # interface, so point modem_at0 at the secondary AT interface and keep MM off that port.
+    KA2_MODEM_RULE=/etc/udev/rules.d/99-ka2-modem-at.rules
+    if [ ! -f "$KA2_MODEM_RULE" ]; then
+      echo 'ACTION=="add|change", SUBSYSTEM=="tty", ENV{ID_USB_VENDOR_ID}=="2c7c", ENV{ID_USB_INTERFACE_NUM}=="03", SYMLINK+="modem_at0", ENV{ID_MM_PORT_IGNORE}="1"' \
+        | sudo tee "$KA2_MODEM_RULE" >/dev/null
+      sudo udevadm control --reload-rules || true
+      sudo udevadm trigger --subsystem-match=tty || true
+    fi
+    # udev can miss the device on a fast boot; link it directly as a fallback.
+    if [ ! -e /dev/modem_at0 ]; then
+      for tty in /sys/class/tty/ttyUSB*; do
+        iface="$(dirname "$(readlink -f "$tty/device" 2>/dev/null)")"
+        if [ "$(cat "$iface/bInterfaceNumber" 2>/dev/null)" = "03" ] && \
+           [ "$(cat "$iface/../idVendor" 2>/dev/null)" = "2c7c" ]; then
+          sudo ln -sfn "/dev/$(basename "$tty")" /dev/modem_at0
+          break
+        fi
+      done
+    fi
   fi
 
   # Check whether this device needs its platform's AGNOS image.

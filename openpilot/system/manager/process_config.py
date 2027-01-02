@@ -48,7 +48,9 @@ def not_long_maneuver(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and not params.get_bool("LongitudinalManeuverMode")
 
 def qcomgps(started: bool, params: Params, CP: car.CarParams) -> bool:
-  return started and (KA2 or not ublox_available())
+  # KA2 keeps the modem GNSS warm offroad too, so a cold start does not eat the first minutes of
+  # every drive (the device still shuts itself down offroad as usual).
+  return KA2 or (started and not ublox_available())
 
 def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
   return True

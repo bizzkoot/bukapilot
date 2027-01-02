@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import fcntl
+import glob
 import os
 import sys
 import signal
@@ -88,6 +89,25 @@ def try_setup_logs(diag, logs):
 AT_PORT = "/dev/modem_at0"
 AT_LOCK = "/dev/shm/modem.lock"  # shared with modem.py and LPA
 
+def find_at_port() -> str:
+  """AT port of the modem. /dev/modem_at0 comes from a udev rule; if it is missing (KA2 ships
+  no such rule) fall back to the Quectel secondary AT interface, which ModemManager leaves free
+  (it holds the primary AT port, so opening that one fails with EBUSY)."""
+  if os.path.exists(AT_PORT):
+    return AT_PORT
+  for tty in sorted(glob.glob("/sys/class/tty/ttyUSB*")):
+    try:
+      iface = os.path.dirname(os.path.realpath(os.path.join(tty, "device")))
+      with open(os.path.join(iface, "bInterfaceNumber")) as f:
+        ifnum = f.read().strip()
+      with open(os.path.join(os.path.dirname(iface), "idVendor")) as f:
+        vid = f.read().strip()
+    except OSError:
+      continue
+    if vid == "2c7c" and ifnum == "03":
+      return os.path.join("/dev", os.path.basename(tty))
+  return AT_PORT
+
 @retry(attempts=5, delay=1.0)
 def at_cmd(cmd: str) -> str:
   with os.fdopen(os.open(AT_LOCK, os.O_CREAT | os.O_RDWR, 0o666), "r+") as lock:
@@ -109,6 +129,14 @@ def at_cmd(cmd: str) -> str:
 
 def gps_enabled() -> bool:
   return "QGPS: 1" in at_cmd("AT+QGPS?")
+
+def gnss_power_gpio(on: bool) -> None:
+  # GPIO.GNSS_PWR_EN is a comma-hardware pin (comma/carrot). KA2 has no such GPIO and the
+  # modem powers its own GNSS, so skip the write instead of logging a failure.
+  if os.path.exists("/KA2"):
+    return
+  gpio_init(GPIO.GNSS_PWR_EN, True)
+  gpio_set(GPIO.GNSS_PWR_EN, on)
 
 @retry(attempts=5, delay=1.0)
 def setup_quectel(diag: ModemDiag):
@@ -165,9 +193,14 @@ def teardown_quectel(diag):
 
 
 def wait_for_modem():
+  global AT_PORT
   cloudlog.warning("waiting for modem to come up")
-  while not os.path.exists(AT_PORT):
+  while True:
+    AT_PORT = find_at_port()
+    if os.path.exists(AT_PORT):
+      break
     time.sleep(0.5)
+  cloudlog.warning(f"modem AT port: {AT_PORT}")
   # wait until the modem GNSS subsystem responds
   while True:
     try:
@@ -199,7 +232,7 @@ def main() -> NoReturn:
   def cleanup(sig, frame):
     cloudlog.warning("caught sig disabling quectel gps")
 
-    gpio_set(GPIO.GNSS_PWR_EN, False)
+    gnss_power_gpio(False)
     try:
       teardown_quectel(diag)
       cloudlog.warning("quectel cleanup done")
@@ -214,8 +247,7 @@ def main() -> NoReturn:
   diag = ModemDiag()
   setup_quectel(diag)
   cloudlog.warning("quectel setup done")
-  gpio_init(GPIO.GNSS_PWR_EN, True)
-  gpio_set(GPIO.GNSS_PWR_EN, True)
+  gnss_power_gpio(True)
 
   pm = messaging.PubMaster(['qcomGnss', 'gpsLocation'])
 
